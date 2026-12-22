@@ -10,6 +10,7 @@ import {
   Coins,
   CreditCard,
   Edit3,
+  MessageCircle,
   Plus,
   ShoppingBag,
   Trash2,
@@ -52,6 +53,22 @@ function getDueBadge(fechaProximoPago: string | undefined, saldoPendiente: numbe
     label: `Próx. pago: ${fechaProximoPago}`,
     className: 'bg-slate-100 text-slate-600',
   };
+}
+
+function buildWhatsAppReminderUrl(sale: Sale): string {
+  const cleanDigits = sale.telefono.replace(/\D/g, '');
+  const phonePrefix =
+    cleanDigits.length === 8
+      ? `591${cleanDigits}`
+      : cleanDigits.length > 8
+        ? cleanDigits
+        : '';
+  const desc =
+    sale.tipoVenta === 'lote_libre' || sale.items.length === 0
+      ? sale.loteDescripcion || 'tu lote'
+      : sale.items.map((i) => i.nombre).join(', ');
+  const msg = `Hola ${sale.cliente}, ¿cómo estás? Te escribo amablemente para recordarte el saldo pendiente de ${formatBs(sale.saldoPendiente)} correspondiente a ${desc} (Total: ${formatBs(sale.totalVenta)}, Pagado hasta hoy: ${formatBs(sale.totalPagado)}).${sale.fechaProximoPago ? ` Fecha acordada: ${sale.fechaProximoPago}.` : ''} Cuando gustes puedes pasármelo por QR o efectivo. ¡Muchas gracias!`;
+  return `https://wa.me/${phonePrefix}?text=${encodeURIComponent(msg)}`;
 }
 
 export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
@@ -398,15 +415,26 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                         <td className="whitespace-nowrap px-4 py-3 text-right">
                           <div className="inline-flex items-center divide-x divide-slate-200/90 overflow-hidden rounded-xl border border-slate-200/90 bg-slate-50/80">
                             {sale.saldoPendiente > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => setPaymentTargetSale(sale)}
-                                title="Registrar siguiente pago / abono"
-                                className="inline-flex items-center gap-1 bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-emerald-700"
-                              >
-                                <CreditCard className="h-3.5 w-3.5" />
-                                Abonar
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => setPaymentTargetSale(sale)}
+                                  title="Registrar siguiente pago / abono"
+                                  className="inline-flex items-center gap-1 bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-emerald-700"
+                                >
+                                  <CreditCard className="h-3.5 w-3.5" />
+                                  Abonar
+                                </button>
+                                <a
+                                  href={buildWhatsAppReminderUrl(sale)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  title="Enviar recordatorio amable de saldo por WhatsApp"
+                                  className="inline-flex items-center px-2 py-1.5 text-emerald-600 transition hover:bg-emerald-50"
+                                >
+                                  <MessageCircle className="h-3.5 w-3.5" />
+                                </a>
+                              </>
                             )}
                             <button
                               type="button"

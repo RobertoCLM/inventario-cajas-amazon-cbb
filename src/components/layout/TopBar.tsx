@@ -8,6 +8,7 @@ import {
   Loader2,
   Plus,
   RefreshCw,
+  Sparkles,
   Upload,
 } from 'lucide-react';
 import { useInventory } from '../../context/InventoryContext';
@@ -21,6 +22,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenQuickSale }) => {
     state,
     selectedBoxId,
     setSelectedBoxId,
+    activeTab,
     setActiveTab,
     exportExcel,
     exportPdf,
@@ -115,6 +117,21 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenQuickSale }) => {
 
         {/* Right: Minimalist unified action bar */}
         <div className="flex shrink-0 items-center gap-1.5">
+          {/* Quick AI Assistant button (always 1 tap on mobile & desktop) */}
+          <button
+            type="button"
+            onClick={() => setActiveTab('ai')}
+            title="Asistente IA (Escáner, Anuncios y Chat)"
+            className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1.5 text-xs font-bold transition sm:px-2.5 ${
+              activeTab === 'ai'
+                ? 'border-violet-400 bg-violet-600 text-white shadow-sm'
+                : 'border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">IA</span>
+          </button>
+
           {/* Segmented Import / Excel / PDF utility bar */}
           <div className="inline-flex items-center divide-x divide-slate-200/90 overflow-hidden rounded-xl border border-slate-200/90 bg-slate-50/70">
             <button

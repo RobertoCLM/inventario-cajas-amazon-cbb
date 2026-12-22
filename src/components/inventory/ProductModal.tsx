@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Camera, Trash2, X } from 'lucide-react';
+import { Camera, Loader2, Sparkles, Trash2, X } from 'lucide-react';
 import { Product, ProductStatus, RotationTier } from '../../types/inventory';
 import { useInventory } from '../../context/InventoryContext';
 import {
@@ -11,6 +11,7 @@ import {
 } from '../../utils/businessRules';
 import { formatBytes } from '../../utils/imageCompressor';
 import { PhotoPickerButtons, useIsMobileOrTouch } from '../common/PhotoPickerButtons';
+import { getSavedGeminiApiKey, scanProductFromImage } from '../../services/ai/geminiService';
 
 interface ProductModalProps {
   open: boolean;
@@ -25,8 +26,17 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   defaultBoxId,
   onClose,
 }) => {
-  const { state, photos, saveProduct, uploadProductPhoto, removeProductPhoto } = useInventory();
+  const {
+    state,
+    photos,
+    saveProduct,
+    uploadProductPhoto,
+    removeProductPhoto,
+    setActiveTab,
+    pushToast,
+  } = useInventory();
   const isMobile = useIsMobileOrTouch();
+  const [scanningAi, setScanningAi] = useState(false);
 
   const [boxId, setBoxId] = useState(defaultBoxId);
   const [codigo, setCodigo] = useState('');
@@ -128,6 +138,57 @@ export const ProductModal: React.FC<ProductModalProps> = ({
     }
   };
 
+  const handleAiScanPhoto = async () => {
+    const photoRec = fotoKey ? photos.get(fotoKey) : undefined;
+    if (!photoRec) {
+      pushToast({
+        type: 'warning',
+        title: 'Primero sube o toma una foto del producto',
+      });
+      return;
+    }
+    const apiKey = getSavedGeminiApiKey();
+    if (!apiKey) {
+      pushToast({
+        type: 'warning',
+        title: 'Configura tu Gemini API Key gratuita en Asistente IA',
+        detail: 'Solo toma 30 segundos y activa el escáner con cámara.',
+      });
+      onClose();
+      setActiveTab('ai');
+      return;
+    }
+
+    setScanningAi(true);
+    try {
+      const suggestion = await scanProductFromImage(
+        apiKey,
+        photoRec.dataUrl,
+        selectedBox?.tipoCambioBsUsd ?? 11.8
+      );
+      setNombre(suggestion.nombre);
+      setEspecificaciones(suggestion.especificaciones);
+      setCategoria(suggestion.categoria);
+      setRotacionTier(suggestion.rotacionTier);
+      setPrecioMenor(suggestion.precioMenor);
+      setPrecioMayor(suggestion.precioMayor);
+      setPrecioFinal(suggestion.precioFinal);
+      pushToast({
+        type: 'success',
+        title: '✨ Producto identificado por IA',
+        detail: `Precios sugeridos Cochabamba: Rápida Bs ${suggestion.precioMenor} • Face Bs ${suggestion.precioMayor} • Final Bs ${suggestion.precioFinal}`,
+      });
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'No se pudo analizar la foto con IA',
+        detail: err instanceof Error ? err.message : 'Verifica tu Gemini API Key.',
+      });
+    } finally {
+      setScanningAi(false);
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!nombre.trim()) return;
@@ -222,9 +283,24 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 <PhotoPickerButtons
                   onSelectFile={handlePhotoFile}
                   loading={uploading}
-                  disabled={uploading}
+                  disabled={uploading || scanningAi}
                   hasExistingPhoto={Boolean(currentPhoto)}
                 />
+                {currentPhoto && (
+                  <button
+                    type="button"
+                    disabled={scanningAi || uploading}
+                    onClick={handleAiScanPhoto}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-3 py-2 text-xs font-bold text-white shadow-sm transition hover:from-violet-700 hover:to-indigo-700 disabled:opacity-50"
+                  >
+                    {scanningAi ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" />
+                    )}
+                    {scanningAi ? 'Analizando foto...' : 'Autocompletar con IA'}
+                  </button>
+                )}
                 {currentPhoto && editingProduct && (
                   <button
                     type="button"

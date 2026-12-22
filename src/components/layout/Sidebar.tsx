@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   Package,
   ShoppingBag,
+  Sparkles,
 } from 'lucide-react';
 import { ActiveTab, useInventory } from '../../context/InventoryContext';
 
@@ -45,6 +46,12 @@ const NAV_ITEMS: Array<{
     label: 'Excel y PDF',
     subtitle: 'Importar, PDF Carta y Drive',
     icon: FileSpreadsheet,
+  },
+  {
+    id: 'ai',
+    label: 'Asistente IA',
+    subtitle: 'Escáner, anuncios y chat',
+    icon: Sparkles,
   },
   {
     id: 'cloud',

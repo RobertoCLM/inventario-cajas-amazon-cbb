@@ -10,16 +10,23 @@ import { SalesView } from './components/sales/SalesView';
 import { BoxesView } from './components/boxes/BoxesView';
 import { ImportExportView } from './components/importExport/ImportExportView';
 import { CloudSyncView } from './components/settings/CloudSyncView';
+import { AiAssistantView } from './components/ai/AiAssistantView';
 import { CreateSaleModal } from './components/sales/CreateSaleModal';
 
 const AppShell: React.FC = () => {
-  const { activeTab, isBooting, toasts, dismissToast } = useInventory();
+  const { activeTab, setActiveTab, isBooting, toasts, dismissToast } = useInventory();
   const [saleModalOpen, setSaleModalOpen] = useState(false);
   const [preselectedSaleItems, setPreselectedSaleItems] = useState<string[]>([]);
+  const [openNewProductNonce, setOpenNewProductNonce] = useState(0);
 
   const handleOpenSaleModal = (productIds: string[] = []) => {
     setPreselectedSaleItems(productIds);
     setSaleModalOpen(true);
+  };
+
+  const handleQuickScanNewProduct = () => {
+    setActiveTab('inventory');
+    setOpenNewProductNonce((n) => n + 1);
   };
 
   return (
@@ -46,13 +53,19 @@ const AppShell: React.FC = () => {
             <>
               {activeTab === 'dashboard' && <DashboardView />}
               {activeTab === 'inventory' && (
-                <InventoryView onStartComboSale={(ids) => handleOpenSaleModal(ids)} />
+                <InventoryView
+                  onStartComboSale={(ids) => handleOpenSaleModal(ids)}
+                  openNewProductNonce={openNewProductNonce}
+                />
               )}
               {activeTab === 'sales' && (
                 <SalesView onOpenNewSale={() => handleOpenSaleModal([])} />
               )}
               {activeTab === 'boxes' && <BoxesView />}
               {activeTab === 'import_export' && <ImportExportView />}
+              {activeTab === 'ai' && (
+                <AiAssistantView onQuickScanNewProduct={handleQuickScanNewProduct} />
+              )}
               {activeTab === 'cloud' && <CloudSyncView />}
             </>
           )}

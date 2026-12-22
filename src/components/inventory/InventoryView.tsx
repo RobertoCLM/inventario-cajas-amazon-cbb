@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Boxes,
   Camera,
@@ -8,6 +8,7 @@ import {
   Plus,
   Search,
   ShoppingBag,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -22,9 +23,11 @@ import {
 } from '../../utils/businessRules';
 import { ProductModal } from './ProductModal';
 import { PhotoPickerButtons, useIsMobileOrTouch } from '../common/PhotoPickerButtons';
+import { AdGeneratorModal } from '../ai/AdGeneratorModal';
 
 interface InventoryViewProps {
   onStartComboSale: (preselectedProductIds: string[]) => void;
+  openNewProductNonce?: number;
 }
 
 const STATUS_STYLE: Record<ProductStatus, string> = {
@@ -35,7 +38,10 @@ const STATUS_STYLE: Record<ProductStatus, string> = {
   'Uso Personal / Regalo': 'bg-purple-50 text-purple-800 border-purple-200',
 };
 
-export const InventoryView: React.FC<InventoryViewProps> = ({ onStartComboSale }) => {
+export const InventoryView: React.FC<InventoryViewProps> = ({
+  onStartComboSale,
+  openNewProductNonce = 0,
+}) => {
   const {
     state,
     photos,
@@ -53,7 +59,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartComboSale }
   const [modalOpen, setModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [photoSheetProduct, setPhotoSheetProduct] = useState<Product | null>(null);
+  const [adModalProducts, setAdModalProducts] = useState<Product[]>([]);
   const isMobile = useIsMobileOrTouch();
+
+  useEffect(() => {
+    if (openNewProductNonce > 0) {
+      setEditingProduct(null);
+      setModalOpen(true);
+    }
+  }, [openNewProductNonce]);
 
   const boxMap = useMemo(() => new Map(state.boxes.map((b) => [b.id, b])), [state.boxes]);
   const salesMap = useMemo(() => new Map(state.sales.map((s) => [s.id, s])), [state.sales]);
@@ -161,16 +175,29 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartComboSale }
 
           <div className="inline-flex shrink-0 flex-wrap items-center gap-1.5 self-start rounded-xl border border-slate-200/90 bg-slate-50/70 p-1 md:self-auto">
             {selectedIds.length > 0 ? (
-              <button
-                onClick={() => {
-                  onStartComboSale(selectedIds);
-                  setSelectedIds([]);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-amber-300"
-              >
-                <Boxes className="h-3.5 w-3.5" />
-                Meter a Lote ({selectedIds.length})
-              </button>
+              <>
+                <button
+                  onClick={() => {
+                    const selected = state.products.filter((p) => selectedIds.includes(p.id));
+                    setAdModalProducts(selected);
+                  }}
+                  title="Generar anuncio combo para Facebook / WhatsApp con IA"
+                  className="inline-flex items-center gap-1 rounded-lg bg-violet-100 px-2.5 py-1.5 text-xs font-bold text-violet-800 transition hover:bg-violet-200"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Anuncio ({selectedIds.length})
+                </button>
+                <button
+                  onClick={() => {
+                    onStartComboSale(selectedIds);
+                    setSelectedIds([]);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-amber-300"
+                >
+                  <Boxes className="h-3.5 w-3.5" />
+                  Meter a Lote ({selectedIds.length})
+                </button>
+              </>
             ) : unlinkedPartialIds.length > 0 ? (
               <button
                 onClick={() => onStartComboSale(unlinkedPartialIds)}
@@ -638,6 +665,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartComboSale }
                       {/* Actions */}
                       <td className="whitespace-nowrap px-3 py-2.5 text-center">
                         <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setAdModalProducts([p])}
+                            title="Generar anuncio vendedor con IA (Facebook / WhatsApp)"
+                            className="rounded-lg p-1.5 text-violet-600 hover:bg-violet-50"
+                          >
+                            <Sparkles className="h-4 w-4" />
+                          </button>
                           {canSelectForLote && (
                             <button
                               type="button"
@@ -716,6 +751,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartComboSale }
         editingProduct={editingProduct}
         defaultBoxId={selectedBoxId}
         onClose={() => setModalOpen(false)}
+      />
+
+      {/* AI Sales Ad Generator Modal */}
+      <AdGeneratorModal
+        products={adModalProducts}
+        onClose={() => setAdModalProducts([])}
       />
 
       {/* Photo Preview & Upload / Camera Modal */}

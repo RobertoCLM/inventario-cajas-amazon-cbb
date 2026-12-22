@@ -1,0 +1,315 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Bot,
+  Camera,
+  Check,
+  Copy,
+  ExternalLink,
+  KeyRound,
+  Loader2,
+  Send,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import { useInventory } from '../../context/InventoryContext';
+import {
+  ChatTurn,
+  chatWithInventoryAssistant,
+  getSavedGeminiApiKey,
+  saveGeminiApiKey,
+} from '../../services/ai/geminiService';
+
+interface AiAssistantViewProps {
+  onQuickScanNewProduct: () => void;
+}
+
+const QUICK_PROMPTS = [
+  '¿Qué ítems disponibles me conviene armar en combos para recuperar más rápido mi caja activa?',
+  'Redáctame un recordatorio amable y respetuoso por WhatsApp para cada cliente con saldo pendiente.',
+  '¿Qué productos llevan poco margen o son difíciles de vender y debería liquidar en remate?',
+  'Crea un anuncio vendedor para Facebook Marketplace con un combo de mis 3 mejores ítems disponibles.',
+  'Analiza el rendimiento comparativo de mis cajas y dime qué categorías me dejan mejor ganancia.',
+];
+
+export const AiAssistantView: React.FC<AiAssistantViewProps> = ({ onQuickScanNewProduct }) => {
+  const { state, selectedBoxId, pushToast } = useInventory();
+
+  const [apiKeyInput, setApiKeyInput] = useState(() => getSavedGeminiApiKey());
+  const [hasSavedKey, setHasSavedKey] = useState(() => Boolean(getSavedGeminiApiKey()));
+  const [messages, setMessages] = useState<ChatTurn[]>([
+    {
+      role: 'model',
+      text: '¡Hola! Soy tu Asistente IA conectado en tiempo real a tus cajas, inventario y cobranzas de Cochabamba (Bs). Pregúntame qué combos armar, qué precios ajustar o pídeme mensajes de WhatsApp para tus clientes.',
+    },
+  ]);
+  const [input, setInput] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, loading]);
+
+  const handleSaveKey = (e: React.FormEvent) => {
+    e.preventDefault();
+    saveGeminiApiKey(apiKeyInput);
+    const active = Boolean(apiKeyInput.trim());
+    setHasSavedKey(active);
+    pushToast({
+      type: active ? 'success' : 'info',
+      title: active
+        ? 'Gemini API Key guardada en este navegador'
+        : 'Gemini API Key eliminada de este navegador',
+      detail: active
+        ? 'Ya puedes usar el Escáner de Fotos, Generador de Anuncios y Chat Financiero.'
+        : undefined,
+    });
+  };
+
+  const sendMessage = async (textToSend: string) => {
+    const clean = textToSend.trim();
+    if (!clean || loading) return;
+
+    const currentKey = getSavedGeminiApiKey() || apiKeyInput.trim();
+    if (!currentKey) {
+      pushToast({
+        type: 'warning',
+        title: 'Ingresa tu Gemini API Key gratuita arriba',
+        detail: 'La obtienes en 30 segundos en aistudio.google.com/apikey',
+      });
+      return;
+    }
+
+    const nextHistory = [...messages, { role: 'user' as const, text: clean }];
+    setMessages(nextHistory);
+    setInput('');
+    setLoading(true);
+
+    try {
+      const reply = await chatWithInventoryAssistant({
+        apiKey: currentKey,
+        history: messages.slice(1),
+        userMessage: clean,
+        boxes: state.boxes,
+        products: state.products,
+        sales: state.sales,
+        selectedBoxId,
+      });
+      setMessages((prev) => [...prev, { role: 'model', text: reply }]);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Error consultando a Gemini.';
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: 'model',
+          text: `No pude completar la consulta: ${errMsg}`,
+        },
+      ]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const copyMessage = (idx: number, text: string) => {
+    navigator.clipboard?.writeText(text).then(() => {
+      setCopiedIdx(idx);
+      window.setTimeout(() => setCopiedIdx(null), 1800);
+    });
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Top Banner + Quick Scanner CTA */}
+      <div className="flex flex-col justify-between gap-4 rounded-2xl bg-gradient-to-r from-violet-900 via-indigo-900 to-slate-900 p-5 text-white shadow-lg sm:flex-row sm:items-center">
+        <div className="flex items-start gap-3">
+          <div className="rounded-xl bg-white/15 p-2.5 backdrop-blur-sm">
+            <Sparkles className="h-6 w-6 text-amber-300" />
+          </div>
+          <div>
+            <h1 className="text-lg font-extrabold tracking-tight">
+              Asistente IA — Cajas Amazon Cochabamba
+            </h1>
+            <p className="mt-0.5 text-xs text-indigo-100/85">
+              Escanea productos con tu cámara, genera anuncios para Facebook/WhatsApp y analiza la rentabilidad real de tus cajas en Bs.
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onQuickScanNewProduct}
+          className="inline-flex shrink-0 items-center gap-2 self-start rounded-xl bg-amber-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 shadow-md transition hover:bg-amber-300 sm:self-auto"
+        >
+          <Camera className="h-4 w-4" />
+          Escanear Producto con Foto
+        </button>
+      </div>
+
+      {/* Gemini API Key Config Card (strictly localStorage only, never uploaded to Drive/GitHub) */}
+      <form
+        onSubmit={handleSaveKey}
+        className="rounded-2xl border border-violet-200/80 bg-white p-4 shadow-sm"
+      >
+        <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
+          <div className="flex items-center gap-2.5">
+            <div className="rounded-xl bg-violet-100 p-2 text-violet-700">
+              <KeyRound className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <p className="text-xs font-bold text-slate-900">
+                  Google Gemini API Key (Gratuita — guardada solo en tu navegador)
+                </p>
+                {hasSavedKey ? (
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                    Activa
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                    Pendiente
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Obtén tu clave gratis en 30 segundos en{' '}
+                <a
+                  href="https://aistudio.google.com/apikey"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-0.5 font-bold text-violet-700 underline"
+                >
+                  aistudio.google.com/apikey <ExternalLink className="h-3 w-3" />
+                </a>{' '}
+                (nunca se sube a GitHub ni a Drive).
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-1 items-center gap-2 md:max-w-md">
+            <input
+              type="password"
+              value={apiKeyInput}
+              onChange={(e) => setApiKeyInput(e.target.value)}
+              placeholder="AIzaSy..."
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs focus:border-violet-500 focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="shrink-0 rounded-xl bg-violet-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-violet-700"
+            >
+              Guardar
+            </button>
+          </div>
+        </div>
+      </form>
+
+      {/* Financial & Commercial Chat Workspace */}
+      <div className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+          <div className="flex items-center gap-2">
+            <Bot className="h-4 w-4 text-violet-600" />
+            <span className="text-xs font-bold text-slate-800">
+              Chat Financiero y Comercial ({state.products.length} ítems • {state.sales.length}{' '}
+              ventas en contexto)
+            </span>
+          </div>
+          {messages.length > 1 && (
+            <button
+              type="button"
+              onClick={() => setMessages(messages.slice(0, 1))}
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-500 hover:bg-slate-100"
+            >
+              <Trash2 className="h-3 w-3" /> Limpiar chat
+            </button>
+          )}
+        </div>
+
+        {/* Quick Prompts Strip */}
+        <div className="flex gap-1.5 overflow-x-auto border-b border-slate-100 bg-slate-50/70 px-4 py-2.5">
+          {QUICK_PROMPTS.map((q) => (
+            <button
+              key={q}
+              type="button"
+              disabled={loading}
+              onClick={() => sendMessage(q)}
+              className="shrink-0 rounded-full border border-violet-200/80 bg-white px-3 py-1 text-[11px] font-semibold text-violet-800 transition hover:bg-violet-50 disabled:opacity-50"
+            >
+              {q}
+            </button>
+          ))}
+        </div>
+
+        {/* Messages */}
+        <div className="h-[420px] space-y-3 overflow-y-auto p-4">
+          {messages.map((m, idx) => (
+            <div
+              key={idx}
+              className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
+            >
+              <div
+                className={`max-w-[88%] rounded-2xl px-4 py-3 text-xs leading-relaxed shadow-sm sm:max-w-[78%] ${
+                  m.role === 'user'
+                    ? 'bg-brand-600 text-white'
+                    : 'border border-slate-200 bg-slate-50 text-slate-800'
+                }`}
+              >
+                <div className="whitespace-pre-wrap">{m.text}</div>
+                {m.role === 'model' && idx > 0 && (
+                  <div className="mt-2 flex justify-end border-t border-slate-200/70 pt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => copyMessage(idx, m.text)}
+                      className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500 hover:text-violet-700"
+                    >
+                      {copiedIdx === idx ? (
+                        <Check className="h-3 w-3 text-emerald-600" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      {copiedIdx === idx ? 'Copiado' : 'Copiar respuesta'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+          {loading && (
+            <div className="flex justify-start">
+              <div className="inline-flex items-center gap-2 rounded-2xl border border-violet-200 bg-violet-50 px-4 py-2.5 text-xs font-semibold text-violet-800">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Analizando tus cajas, precios y cobranzas...
+              </div>
+            </div>
+          )}
+          <div ref={bottomRef} />
+        </div>
+
+        {/* Input Composer */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            sendMessage(input);
+          }}
+          className="flex items-center gap-2 border-t border-slate-200 bg-white p-3"
+        >
+          <input
+            type="text"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="Pregunta sobre tus cajas, combos, precios o cobranzas..."
+            className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs focus:border-violet-500 focus:bg-white focus:outline-none sm:text-sm"
+          />
+          <button
+            type="submit"
+            disabled={loading || !input.trim()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-violet-700 disabled:opacity-50"
+          >
+            <Send className="h-4 w-4" />
+            <span className="hidden sm:inline">Enviar</span>
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+};

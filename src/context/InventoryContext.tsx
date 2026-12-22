@@ -65,6 +65,7 @@ export type ActiveTab =
   | 'sales'
   | 'boxes'
   | 'import_export'
+  | 'ai'
   | 'cloud';
 
 export interface ToastMessage {
