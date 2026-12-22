@@ -39,14 +39,18 @@ import {
 } from '../services/pdf/pdfService';
 import {
   buildSharedInviteUrl,
+  clearPersistedGoogleSession,
   downloadDriveFileBlob,
   DriveFileItem,
+  getLastGoogleEmail,
   GoogleSession,
   listDriveFolderFiles,
   loadAppStateFromDrive,
+  loadPersistedGoogleSession,
   parseSharedInviteFromHash,
   revokeGoogleSession,
   saveAppStateToDrive,
+  savePersistedGoogleSession,
   signInWithGoogle,
   syncPhotosBidirectionalWithDrive,
   syncTablesToGoogleSheets,
@@ -195,6 +199,7 @@ interface InventoryContextValue {
 
   // Live Google Drive & Sheets integration
   googleSession: GoogleSession | null;
+  lastGoogleEmail: string | null;
   isGoogleBusy: boolean;
   driveAutoSyncStatus: 'idle' | 'saving' | 'pulling' | 'synced' | 'error';
   driveExportables: DriveFileItem[];
@@ -237,7 +242,11 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [isBooting, setIsBooting] = useState(true);
   const [isImporting, setIsImporting] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
-  const [googleSession, setGoogleSession] = useState<GoogleSession | null>(null);
+  const [googleSession, setGoogleSession] = useState<GoogleSession | null>(() =>
+    loadPersistedGoogleSession()
+  );
+  const [lastGoogleEmail, setLastGoogleEmail] = useState<string | null>(() => getLastGoogleEmail());
+  const restoredDriveCheckedRef = useRef(false);
   const [isGoogleBusy, setIsGoogleBusy] = useState(false);
   const [driveAutoSyncStatus, setDriveAutoSyncStatus] = useState<
     'idle' | 'saving' | 'pulling' | 'synced' | 'error'
@@ -1424,11 +1433,12 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       return null;
     }
     if (Date.now() > googleSession.expiresAt) {
+      clearPersistedGoogleSession(false);
       setGoogleSession(null);
       pushToast({
         type: 'warning',
-        title: 'Tu sesión de Google expiró',
-        detail: 'Vuelve a presionar "Conectar con mi cuenta de Google".',
+        title: 'Tu sesión de Google expiró (1 hora de seguridad)',
+        detail: 'Haz clic en "Reconectar Drive" (1 clic rápido, sin volver a elegir cuenta).',
       });
       setActiveTab('cloud');
       return null;
@@ -1533,12 +1543,17 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setIsGoogleBusy(true);
       setDriveAutoSyncStatus('pulling');
       try {
+        const rememberedEmail = lastGoogleEmail || getLastGoogleEmail() || undefined;
         const session = await signInWithGoogle(
           clientId,
           state.cloudConfig.driveRootFolderName || 'Inventario_Amazon_Cochabamba',
-          state.cloudConfig.driveFolderId || undefined
+          state.cloudConfig.driveFolderId || undefined,
+          { loginHint: rememberedEmail }
         );
+        restoredDriveCheckedRef.current = true;
+        savePersistedGoogleSession(session);
         setGoogleSession(session);
+        if (session.user.email) setLastGoogleEmail(session.user.email);
 
         // 1. Auto-pull latest data from Drive (or upload initial snapshot if Drive is empty)
         let syncNote = 'Carpetas listas en tu Google Drive.';
@@ -1627,6 +1642,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }
     },
     [
+      lastGoogleEmail,
       pushToast,
       runBidirectionalPhotoSync,
       state.cloudConfig.driveFolderId,
@@ -1634,6 +1650,87 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       state.cloudConfig.googleClientId,
     ]
   );
+
+  // When a valid Google Drive session is restored from localStorage after page reload,
+  // silently sync latest Drive data & exportables without requiring a new login popup
+  useEffect(() => {
+    if (isBooting || !hydratedRef.current) return;
+    if (!googleSession || restoredDriveCheckedRef.current) return;
+    restoredDriveCheckedRef.current = true;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        setDriveAutoSyncStatus('pulling');
+        if (googleSession.respaldosFolderId) {
+          const remote = await loadAppStateFromDrive(
+            googleSession.accessToken,
+            googleSession.respaldosFolderId
+          );
+          if (!cancelled && remote) {
+            if (remote.modifiedTime) lastRemoteModifiedRef.current = remote.modifiedTime;
+            const parsed = JSON.parse(remote.jsonText) as AppState;
+            const { merged } = mergeAppStates(stateRef.current, parsed);
+            suppressAutoSaveRef.current = true;
+            const nowIso = new Date().toISOString();
+            setState((prev) => ({
+              ...merged,
+              updatedAt: parsed.updatedAt || remote.modifiedTime || nowIso,
+              cloudConfig: {
+                ...merged.cloudConfig,
+                provider: 'google_workspace',
+                driveFolderId: googleSession.rootFolderId ?? prev.cloudConfig.driveFolderId,
+                spreadsheetId: parsed.cloudConfig?.spreadsheetId || prev.cloudConfig.spreadsheetId,
+                lastCloudSyncAt: nowIso,
+                lastSyncedByEmail: parsed.updatedBy || googleSession.user.email,
+              },
+            }));
+          }
+        }
+        if (!cancelled && googleSession.exportablesFolderId) {
+          const files = await listDriveFolderFiles(
+            googleSession.accessToken,
+            googleSession.exportablesFolderId
+          );
+          if (!cancelled) setDriveExportables(files);
+        }
+        if (!cancelled) {
+          await runBidirectionalPhotoSync(googleSession);
+          setDriveAutoSyncStatus('synced');
+        }
+      } catch (err) {
+        if (cancelled) return;
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('(401)') || msg.toLowerCase().includes('invalid credentials')) {
+          clearPersistedGoogleSession(false);
+          setGoogleSession(null);
+          setDriveAutoSyncStatus('idle');
+        } else {
+          setDriveAutoSyncStatus('error');
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [googleSession, isBooting, runBidirectionalPhotoSync]);
+
+  // Clear active Google session cleanly when Google's 1-hour access token expires
+  useEffect(() => {
+    if (!googleSession) return;
+    const msLeft = googleSession.expiresAt - Date.now() - 30_000;
+    if (msLeft <= 0) {
+      clearPersistedGoogleSession(false);
+      setGoogleSession(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      clearPersistedGoogleSession(false);
+      setGoogleSession(null);
+    }, msLeft);
+    return () => window.clearTimeout(timer);
+  }, [googleSession]);
 
   const getSharedInviteLink = useCallback((): string | null => {
     const clientId = state.cloudConfig.googleClientId.trim();
@@ -1657,7 +1754,9 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (googleSession) {
       revokeGoogleSession(googleSession.accessToken);
     }
+    clearPersistedGoogleSession(true);
     setGoogleSession(null);
+    setLastGoogleEmail(null);
     setDriveExportables([]);
     setState((prev) => ({
       ...prev,
@@ -2026,6 +2125,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       exportPdf,
       isExportingPdf,
       googleSession,
+      lastGoogleEmail,
       isGoogleBusy,
       driveAutoSyncStatus,
       driveExportables,
@@ -2081,6 +2181,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       exportPdf,
       isExportingPdf,
       googleSession,
+      lastGoogleEmail,
       isGoogleBusy,
       driveAutoSyncStatus,
       driveExportables,

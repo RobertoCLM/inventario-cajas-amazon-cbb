@@ -28,6 +28,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenQuickSale }) => {
     exportPdf,
     isExportingPdf,
     googleSession,
+    lastGoogleEmail,
     driveAutoSyncStatus,
     isGoogleBusy,
     pullLatestFromDrive,
@@ -106,11 +107,15 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenQuickSale }) => {
               type="button"
               disabled={isGoogleBusy}
               onClick={() => connectGoogleDrive()}
-              title="Conectar tu cuenta de Google Drive y sincronizar datos + fotos"
+              title={
+                lastGoogleEmail
+                  ? `Reconectar rápidamente con ${lastGoogleEmail} (sin volver a elegir cuenta)`
+                  : 'Conectar tu cuenta de Google Drive y sincronizar datos + fotos'
+              }
               className="hidden items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200 transition hover:bg-amber-100 md:inline-flex"
             >
               <Cloud className="h-3 w-3" />
-              <span>Conectar Drive</span>
+              <span>{lastGoogleEmail ? 'Reconectar Drive' : 'Conectar Drive'}</span>
             </button>
           ) : null}
         </div>

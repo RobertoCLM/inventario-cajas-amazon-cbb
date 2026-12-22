@@ -40,6 +40,58 @@ const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
 const SHEETS_API = 'https://sheets.googleapis.com/v4/spreadsheets';
+const GOOGLE_SESSION_STORAGE_KEY = 'amazon_cbb_google_session_v1';
+const GOOGLE_LAST_EMAIL_KEY = 'amazon_cbb_google_last_email_v1';
+
+export function savePersistedGoogleSession(session: GoogleSession): void {
+  try {
+    localStorage.setItem(GOOGLE_SESSION_STORAGE_KEY, JSON.stringify(session));
+    if (session.user?.email) {
+      localStorage.setItem(GOOGLE_LAST_EMAIL_KEY, session.user.email);
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function loadPersistedGoogleSession(): GoogleSession | null {
+  try {
+    const raw = localStorage.getItem(GOOGLE_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as GoogleSession;
+    if (!parsed?.accessToken || !parsed?.expiresAt) {
+      localStorage.removeItem(GOOGLE_SESSION_STORAGE_KEY);
+      return null;
+    }
+    // Keep 60s safety margin before token expiry
+    if (Date.now() >= parsed.expiresAt - 60_000) {
+      localStorage.removeItem(GOOGLE_SESSION_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function getLastGoogleEmail(): string | null {
+  try {
+    return localStorage.getItem(GOOGLE_LAST_EMAIL_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearPersistedGoogleSession(clearEmail = false): void {
+  try {
+    localStorage.removeItem(GOOGLE_SESSION_STORAGE_KEY);
+    if (clearEmail) {
+      localStorage.removeItem(GOOGLE_LAST_EMAIL_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
 
 /**
  * Full `drive` + `spreadsheets` scopes allow 2+ Google accounts to read & write
@@ -66,9 +118,11 @@ interface GoogleGlobal {
       initTokenClient: (cfg: {
         client_id: string;
         scope: string;
+        hint?: string;
         callback: (resp: GoogleTokenResponse) => void;
+        error_callback?: (err: { type?: string; message?: string }) => void;
       }) => {
-        requestAccessToken: (opts?: { prompt?: string }) => void;
+        requestAccessToken: (opts?: { prompt?: string; hint?: string }) => void;
       };
       revoke?: (token: string, done?: () => void) => void;
     };
@@ -124,7 +178,8 @@ async function googleFetch(url: string, accessToken: string, init?: RequestInit)
 export async function signInWithGoogle(
   clientId: string,
   rootFolderName: string,
-  configuredRootFolderId?: string
+  configuredRootFolderId?: string,
+  opts?: { loginHint?: string; forceAccountSelect?: boolean }
 ): Promise<GoogleSession> {
   const cleanClientId = clientId.trim();
   if (!cleanClientId) {
@@ -140,10 +195,13 @@ export async function signInWithGoogle(
     throw new Error('Google Identity Services no se inicializó correctamente.');
   }
 
+  const useFastHint = Boolean(opts?.loginHint && !opts?.forceAccountSelect);
+
   const tokenResp = await new Promise<GoogleTokenResponse>((resolve, reject) => {
     const client = oauth2.initTokenClient({
       client_id: cleanClientId,
       scope: OAUTH_SCOPES,
+      ...(useFastHint && opts?.loginHint ? { hint: opts.loginHint } : {}),
       callback: (resp) => {
         if (resp.error) {
           reject(new Error(resp.error_description || resp.error));
@@ -153,8 +211,20 @@ export async function signInWithGoogle(
           resolve(resp);
         }
       },
+      error_callback: (err) => {
+        reject(
+          new Error(
+            err?.type === 'popup_closed'
+              ? 'Se cerró la ventana de inicio de sesión de Google.'
+              : err?.message || 'No se pudo abrir la ventana de Google.'
+          )
+        );
+      },
     });
-    client.requestAccessToken({ prompt: 'select_account' });
+    client.requestAccessToken({
+      prompt: useFastHint ? '' : 'select_account',
+      ...(useFastHint && opts?.loginHint ? { hint: opts.loginHint } : {}),
+    });
   });
 
   const accessToken = tokenResp.access_token!;
