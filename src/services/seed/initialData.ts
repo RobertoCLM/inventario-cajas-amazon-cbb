@@ -2,7 +2,7 @@ import { AppState, Box, CloudSyncConfig } from '../../types/inventory';
 
 export const DEFAULT_CLOUD_CONFIG: CloudSyncConfig = {
   provider: 'local',
-  googleClientId: '',
+  googleClientId: '349778376941-cah1mgpig00v7hf6bgq754r6fmqpeisu.apps.googleusercontent.com',
   spreadsheetId: '',
   driveFolderId: '',
   driveRootFolderName: 'Inventario_Amazon_Cochabamba',
