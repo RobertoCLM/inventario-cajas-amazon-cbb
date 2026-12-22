@@ -155,6 +155,11 @@ interface InventoryContextValue {
     payment: Omit<PaymentRecord, 'id'>,
     nextFechaProximoPago?: string
   ) => void;
+  updatePaymentInSale: (
+    saleId: string,
+    paymentId: string,
+    payment: Omit<PaymentRecord, 'id'>
+  ) => void;
   deletePaymentFromSale: (saleId: string, paymentId: string) => void;
   toggleSaleDelivered: (saleId: string, entregado: boolean) => void;
   deleteSale: (saleId: string) => void;
@@ -911,6 +916,51 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               updatedSale.estadoPago === 'Pagado 100%'
                 ? '¡Liquidado al 100%! Todos los ítems pasaron a "Vendido (100% pagado)".'
                 : `Nuevo saldo pendiente: ${formatBsCompact(updatedSale.saldoPendiente)}`,
+          });
+        }
+        return {
+          ...prev,
+          products: synced.products,
+          sales: synced.sales,
+        };
+      });
+    },
+    [pushToast]
+  );
+
+  const updatePaymentInSale = useCallback(
+    (saleId: string, paymentId: string, payment: Omit<PaymentRecord, 'id'>) => {
+      setState((prev) => {
+        const nextSales = prev.sales.map((s) => {
+          if (s.id !== saleId) return s;
+          const nextAbonos = s.abonos.map((a) =>
+            a.id === paymentId
+              ? {
+                  ...a,
+                  fecha: payment.fecha || a.fecha,
+                  montoBs: round2(Math.max(0, Number(payment.montoBs) || 0)),
+                  metodo: payment.metodo,
+                  nota: payment.nota.trim(),
+                }
+              : a
+          );
+          const updated = recalculateSale({
+            ...s,
+            abonos: nextAbonos,
+          });
+          if (updated.estadoPago === 'Pagado 100%') {
+            updated.fechaProximoPago = undefined;
+          }
+          return updated;
+        });
+
+        const synced = syncProductsAndSales(prev.products, nextSales);
+        const updatedSale = synced.sales.find((s) => s.id === saleId);
+        if (updatedSale) {
+          pushToast({
+            type: 'success',
+            title: `Pago actualizado en ${saleId}`,
+            detail: `Pagado: ${formatBsCompact(updatedSale.totalPagado)} • Saldo: ${formatBsCompact(updatedSale.saldoPendiente)}`,
           });
         }
         return {
@@ -1714,6 +1764,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       createSale,
       updateSale,
       addPaymentToSale,
+      updatePaymentInSale,
       deletePaymentFromSale,
       toggleSaleDelivered,
       deleteSale,
@@ -1764,6 +1815,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       createSale,
       updateSale,
       addPaymentToSale,
+      updatePaymentInSale,
       deletePaymentFromSale,
       toggleSaleDelivered,
       deleteSale,

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Boxes,
   Calendar,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -14,9 +15,10 @@ import {
   Trash2,
   Truck,
   Wallet,
+  X,
 } from 'lucide-react';
 import { useInventory } from '../../context/InventoryContext';
-import { Sale, SalePaymentStatus } from '../../types/inventory';
+import { PaymentMethod, PaymentRecord, Sale, SalePaymentStatus } from '../../types/inventory';
 import { formatBs, formatBsCompact, round2 } from '../../utils/businessRules';
 import { AddPaymentModal } from './AddPaymentModal';
 import { EditSaleModal } from './EditSaleModal';
@@ -57,6 +59,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
     state,
     selectedBoxId,
     toggleSaleDelivered,
+    updatePaymentInSale,
     deletePaymentFromSale,
     deleteSale,
   } = useInventory();
@@ -65,6 +68,38 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
   const [expandedSaleId, setExpandedSaleId] = useState<string | null>(null);
   const [paymentTargetSale, setPaymentTargetSale] = useState<Sale | null>(null);
   const [editingSale, setEditingSale] = useState<Sale | null>(null);
+  const [editingPaymentKey, setEditingPaymentKey] = useState<{
+    saleId: string;
+    paymentId: string;
+  } | null>(null);
+  const [editPayDraft, setEditPayDraft] = useState<{
+    fecha: string;
+    metodo: PaymentMethod;
+    nota: string;
+    montoBs: number;
+  }>({
+    fecha: '',
+    metodo: 'QR',
+    nota: '',
+    montoBs: 0,
+  });
+
+  const startEditingPayment = (saleId: string, ab: PaymentRecord) => {
+    setEditingPaymentKey({ saleId, paymentId: ab.id });
+    setEditPayDraft({
+      fecha: ab.fecha,
+      metodo: ab.metodo,
+      nota: ab.nota,
+      montoBs: ab.montoBs,
+    });
+  };
+
+  const saveEditingPayment = () => {
+    if (!editingPaymentKey) return;
+    if (editPayDraft.montoBs <= 0) return;
+    updatePaymentInSale(editingPaymentKey.saleId, editingPaymentKey.paymentId, editPayDraft);
+    setEditingPaymentKey(null);
+  };
 
   const boxMap = useMemo(() => new Map(state.boxes.map((b) => [b.id, b])), [state.boxes]);
 
@@ -458,42 +493,149 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                                         </tr>
                                       </thead>
                                       <tbody className="divide-y divide-slate-100">
-                                        {abonosWithBalance.map((ab) => (
-                                          <tr key={ab.id}>
-                                            <td className="py-2 pr-2 font-mono font-bold text-slate-400">
-                                              #{ab.numero}
-                                            </td>
-                                            <td className="whitespace-nowrap px-2 py-2 font-semibold text-slate-800">
-                                              {ab.fecha}
-                                            </td>
-                                            <td className="px-2 py-2">
-                                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700">
-                                                {ab.metodo}
-                                              </span>
-                                            </td>
-                                            <td className="px-2 py-2 text-slate-500">
-                                              {ab.nota || '—'}
-                                            </td>
-                                            <td className="whitespace-nowrap px-2 py-2 text-right font-bold text-emerald-700">
-                                              {formatBs(ab.montoBs)}
-                                            </td>
-                                            <td className="whitespace-nowrap px-2 py-2 text-right font-semibold text-amber-700">
-                                              {formatBs(ab.saldoDespues)}
-                                            </td>
-                                            <td className="py-2 pl-2 text-right">
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  deletePaymentFromSale(sale.id, ab.id)
-                                                }
-                                                className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                                                title="Eliminar pago"
-                                              >
-                                                <Trash2 className="h-3.5 w-3.5" />
-                                              </button>
-                                            </td>
-                                          </tr>
-                                        ))}
+                                        {abonosWithBalance.map((ab) => {
+                                          const isEditingThis =
+                                            editingPaymentKey?.saleId === sale.id &&
+                                            editingPaymentKey?.paymentId === ab.id;
+
+                                          if (isEditingThis) {
+                                            return (
+                                              <tr key={ab.id} className="bg-brand-50/40">
+                                                <td className="py-2 pr-2 font-mono font-bold text-brand-700">
+                                                  #{ab.numero}
+                                                </td>
+                                                <td className="px-1.5 py-1.5">
+                                                  <input
+                                                    type="date"
+                                                    value={editPayDraft.fecha}
+                                                    onChange={(e) =>
+                                                      setEditPayDraft((d) => ({
+                                                        ...d,
+                                                        fecha: e.target.value,
+                                                      }))
+                                                    }
+                                                    className="w-full rounded-md border border-brand-300 bg-white px-1.5 py-1 text-[11px] font-semibold"
+                                                  />
+                                                </td>
+                                                <td className="px-1.5 py-1.5">
+                                                  <select
+                                                    value={editPayDraft.metodo}
+                                                    onChange={(e) =>
+                                                      setEditPayDraft((d) => ({
+                                                        ...d,
+                                                        metodo: e.target.value as PaymentMethod,
+                                                      }))
+                                                    }
+                                                    className="rounded-md border border-brand-300 bg-white px-1.5 py-1 text-[11px] font-semibold"
+                                                  >
+                                                    <option value="QR">QR</option>
+                                                    <option value="Efectivo">Efectivo</option>
+                                                    <option value="Transferencia">Transferencia</option>
+                                                  </select>
+                                                </td>
+                                                <td className="px-1.5 py-1.5">
+                                                  <input
+                                                    type="text"
+                                                    value={editPayDraft.nota}
+                                                    onChange={(e) =>
+                                                      setEditPayDraft((d) => ({
+                                                        ...d,
+                                                        nota: e.target.value,
+                                                      }))
+                                                    }
+                                                    placeholder="Nota del pago"
+                                                    className="w-full min-w-[110px] rounded-md border border-brand-300 bg-white px-2 py-1 text-[11px]"
+                                                  />
+                                                </td>
+                                                <td className="px-1.5 py-1.5 text-right">
+                                                  <input
+                                                    type="number"
+                                                    min={0.01}
+                                                    step="any"
+                                                    value={editPayDraft.montoBs}
+                                                    onChange={(e) =>
+                                                      setEditPayDraft((d) => ({
+                                                        ...d,
+                                                        montoBs: Number(e.target.value),
+                                                      }))
+                                                    }
+                                                    className="w-20 rounded-md border border-emerald-400 bg-white px-2 py-1 text-right text-xs font-bold text-emerald-700"
+                                                  />
+                                                </td>
+                                                <td className="px-2 py-1.5 text-right text-[11px] text-slate-400">
+                                                  Auto
+                                                </td>
+                                                <td className="whitespace-nowrap py-1.5 pl-2 text-right">
+                                                  <div className="inline-flex items-center gap-1">
+                                                    <button
+                                                      type="button"
+                                                      onClick={saveEditingPayment}
+                                                      title="Guardar cambios del pago"
+                                                      className="rounded-md bg-emerald-600 p-1 text-white hover:bg-emerald-700"
+                                                    >
+                                                      <Check className="h-3.5 w-3.5" />
+                                                    </button>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => setEditingPaymentKey(null)}
+                                                      title="Cancelar edición"
+                                                      className="rounded-md bg-slate-200 p-1 text-slate-600 hover:bg-slate-300"
+                                                    >
+                                                      <X className="h-3.5 w-3.5" />
+                                                    </button>
+                                                  </div>
+                                                </td>
+                                              </tr>
+                                            );
+                                          }
+
+                                          return (
+                                            <tr key={ab.id} className="hover:bg-slate-50/70">
+                                              <td className="py-2 pr-2 font-mono font-bold text-slate-400">
+                                                #{ab.numero}
+                                              </td>
+                                              <td className="whitespace-nowrap px-2 py-2 font-semibold text-slate-800">
+                                                {ab.fecha}
+                                              </td>
+                                              <td className="px-2 py-2">
+                                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                                                  {ab.metodo}
+                                                </span>
+                                              </td>
+                                              <td className="px-2 py-2 text-slate-500">
+                                                {ab.nota || '—'}
+                                              </td>
+                                              <td className="whitespace-nowrap px-2 py-2 text-right font-bold text-emerald-700">
+                                                {formatBs(ab.montoBs)}
+                                              </td>
+                                              <td className="whitespace-nowrap px-2 py-2 text-right font-semibold text-amber-700">
+                                                {formatBs(ab.saldoDespues)}
+                                              </td>
+                                              <td className="whitespace-nowrap py-2 pl-2 text-right">
+                                                <div className="inline-flex items-center gap-0.5">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => startEditingPayment(sale.id, ab)}
+                                                    className="rounded p-1 text-slate-400 hover:bg-brand-50 hover:text-brand-600"
+                                                    title="Editar fecha, monto, método o nota de este pago"
+                                                  >
+                                                    <Edit3 className="h-3.5 w-3.5" />
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      deletePaymentFromSale(sale.id, ab.id)
+                                                    }
+                                                    className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                                    title="Eliminar pago"
+                                                  >
+                                                    <Trash2 className="h-3.5 w-3.5" />
+                                                  </button>
+                                                </div>
+                                              </td>
+                                            </tr>
+                                          );
+                                        })}
                                       </tbody>
                                     </table>
                                   </div>
