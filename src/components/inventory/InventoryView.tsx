@@ -1,0 +1,628 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Camera,
+  CheckSquare,
+  Edit3,
+  Image as ImageIcon,
+  Plus,
+  Search,
+  ShoppingBag,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { useInventory } from '../../context/InventoryContext';
+import { Product, ProductStatus } from '../../types/inventory';
+import {
+  PRODUCT_STATUSES,
+  computeProductMetrics,
+  formatBs,
+  formatBsCompact,
+  round2,
+} from '../../utils/businessRules';
+import { ProductModal } from './ProductModal';
+import { PhotoPickerButtons, useIsMobileOrTouch } from '../common/PhotoPickerButtons';
+
+interface InventoryViewProps {
+  onStartComboSale: (preselectedProductIds: string[]) => void;
+}
+
+const STATUS_STYLE: Record<ProductStatus, string> = {
+  Disponible: 'bg-sky-50 text-sky-800 border-sky-200',
+  Reservado: 'bg-amber-50 text-amber-800 border-amber-200',
+  'Entregado (Pago Parcial)': 'bg-orange-50 text-orange-800 border-orange-200',
+  'Vendido (100% pagado)': 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  'Uso Personal / Regalo': 'bg-purple-50 text-purple-800 border-purple-200',
+};
+
+export const InventoryView: React.FC<InventoryViewProps> = ({ onStartComboSale }) => {
+  const {
+    state,
+    photos,
+    selectedBoxId,
+    saveProduct,
+    deleteProduct,
+    uploadProductPhoto,
+    setActiveTab,
+  } = useInventory();
+
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [photoSheetProduct, setPhotoSheetProduct] = useState<Product | null>(null);
+  const isMobile = useIsMobileOrTouch();
+
+  const boxMap = useMemo(() => new Map(state.boxes.map((b) => [b.id, b])), [state.boxes]);
+  const salesMap = useMemo(() => new Map(state.sales.map((s) => [s.id, s])), [state.sales]);
+
+  const unitsByBox = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of state.products) {
+      map.set(p.boxId, (map.get(p.boxId) ?? 0) + Math.max(0, p.cantidad));
+    }
+    return map;
+  }, [state.products]);
+
+  const boxProducts = useMemo(() => {
+    return selectedBoxId === 'ALL'
+      ? state.products
+      : state.products.filter((p) => p.boxId === selectedBoxId);
+  }, [selectedBoxId, state.products]);
+
+  const categories = useMemo(
+    () => Array.from(new Set(boxProducts.map((p) => p.categoria).filter(Boolean))).sort(),
+    [boxProducts]
+  );
+
+  const filteredProducts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return boxProducts.filter((p) => {
+      if (categoryFilter !== 'ALL' && p.categoria !== categoryFilter) return false;
+      if (statusFilter !== 'ALL' && p.estado !== statusFilter) return false;
+      if (q) {
+        const hay = `${p.codigo} ${p.nombre} ${p.especificaciones} ${p.categoria}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [boxProducts, categoryFilter, search, statusFilter]);
+
+  const totals = useMemo(() => {
+    let cant = 0;
+    let totalMenor = 0;
+    let totalMayor = 0;
+    let totalFinal = 0;
+    let vendidoReal = 0;
+    let costoProrrateado = 0;
+    let gananciaNeta = 0;
+
+    for (const p of filteredProducts) {
+      const m = computeProductMetrics(p, boxMap.get(p.boxId), unitsByBox.get(p.boxId) ?? 0, salesMap);
+      cant += p.cantidad;
+      totalMenor += m.totalMenor;
+      totalMayor += m.totalMayor;
+      totalFinal += m.totalFinal;
+      vendidoReal += p.precioVendidoReal;
+      costoProrrateado += m.costoProrrateado;
+      gananciaNeta += m.gananciaNetaItem;
+    }
+
+    return {
+      cant,
+      totalMenor: round2(totalMenor),
+      totalMayor: round2(totalMayor),
+      totalFinal: round2(totalFinal),
+      vendidoReal: round2(vendidoReal),
+      costoProrrateado: round2(costoProrrateado),
+      gananciaNeta: round2(gananciaNeta),
+    };
+  }, [boxMap, filteredProducts, salesMap, unitsByBox]);
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleQuickPhotoUpload = async (prod: Product, file: File) => {
+    const box = boxMap.get(prod.boxId);
+    const { record } = await uploadProductPhoto(box?.codigo ?? 'CAJA', prod.codigo, file);
+    saveProduct({
+      ...prod,
+      fotoKey: record.key,
+      fotoNombre: record.fileName,
+    });
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Toolbar */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
+          <div>
+            <h1 className="text-lg font-extrabold text-slate-900">
+              Tabla de Productos ({filteredProducts.length} ítems)
+            </h1>
+            <p className="text-xs text-slate-500">
+              Columnas base compatibles 100% con Excel (.xlsx). Edita precios o estados en línea o selecciona varios ítems para vender en combo.
+            </p>
+          </div>
+
+          <div className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-xl border border-slate-200/90 bg-slate-50/70 p-1 md:self-auto">
+            {selectedIds.length > 0 && (
+              <button
+                onClick={() => {
+                  onStartComboSale(selectedIds);
+                  setSelectedIds([]);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-amber-300"
+              >
+                <ShoppingBag className="h-3.5 w-3.5" />
+                Combo ({selectedIds.length})
+              </button>
+            )}
+            <button
+              onClick={() => {
+                setEditingProduct(null);
+                setModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-brand-700"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Agregar Ítem
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+          <div className="relative sm:col-span-5">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar por código, producto, marca o especificaciones..."
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm focus:border-brand-500 focus:bg-white focus:outline-none"
+            />
+          </div>
+
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 sm:col-span-4"
+          >
+            <option value="ALL">Todas las categorías ({categories.length})</option>
+            {categories.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 sm:col-span-3"
+          >
+            <option value="ALL">Todos los estados</option>
+            {PRODUCT_STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Main 13-Column Base Inventory Table */}
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[1280px] border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                <th className="w-9 px-3 py-3 text-center">
+                  <CheckSquare className="mx-auto h-4 w-4 text-slate-400" />
+                </th>
+                <th className="px-3 py-3">Código</th>
+                <th className="px-3 py-3">Foto Producto</th>
+                <th className="min-w-[210px] px-3 py-3">Producto / Modelo</th>
+                <th className="min-w-[200px] px-3 py-3">Especificaciones</th>
+                <th className="px-3 py-3">Categoría</th>
+                <th className="px-2 py-3 text-center">Cant.</th>
+                <th className="px-2 py-3 text-right">P. Menor (Bs)</th>
+                <th className="px-2 py-3 text-right">P. Mayor (Bs)</th>
+                <th className="px-2 py-3 text-right">P. Final (Bs)</th>
+                <th className="min-w-[175px] px-3 py-3">Estado</th>
+                <th className="px-2 py-3 text-right">Vendido Real (Bs)</th>
+                <th className="px-2 py-3 text-right">Costo Prorr. (Bs)</th>
+                <th className="px-2 py-3 text-right">Ganancia Neta (Bs)</th>
+                <th className="px-3 py-3 text-center">Acciones</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredProducts.length === 0 ? (
+                <tr>
+                  <td colSpan={15} className="px-6 py-12 text-center text-sm text-slate-500">
+                    No se encontraron productos con estos filtros.
+                  </td>
+                </tr>
+              ) : (
+                filteredProducts.map((p) => {
+                  const box = boxMap.get(p.boxId);
+                  const metrics = computeProductMetrics(
+                    p,
+                    box,
+                    unitsByBox.get(p.boxId) ?? 0,
+                    salesMap
+                  );
+                  const photo = p.fotoKey ? photos.get(p.fotoKey) : undefined;
+                  const canSelectForCombo = p.estado === 'Disponible' && !p.ventaId;
+                  const isSelected = selectedIds.includes(p.id);
+
+                  return (
+                    <tr
+                      key={p.id}
+                      className={`transition hover:bg-slate-50/90 ${
+                        isSelected ? 'bg-amber-50/60' : ''
+                      }`}
+                    >
+                      <td className="px-3 py-2.5 text-center">
+                        <input
+                          type="checkbox"
+                          disabled={!canSelectForCombo}
+                          checked={isSelected}
+                          onChange={() => toggleSelect(p.id)}
+                          title={
+                            canSelectForCombo
+                              ? 'Seleccionar para venta en combo'
+                              : 'Solo ítems disponibles sin venta activa'
+                          }
+                          className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500 disabled:opacity-30"
+                        />
+                      </td>
+
+                      {/* 1. Código */}
+                      <td className="whitespace-nowrap px-3 py-2.5 font-mono font-bold text-slate-800">
+                        <div>{p.codigo}</div>
+                        {selectedBoxId === 'ALL' && box && (
+                          <span className="text-[10px] font-sans font-semibold text-slate-400">
+                            {box.codigo}
+                          </span>
+                        )}
+                      </td>
+
+                      {/* 2. Foto Producto */}
+                      <td className="px-3 py-2">
+                        <div className="group relative h-12 w-12 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+                          {photo ? (
+                            <button
+                              type="button"
+                              onClick={() => setPhotoSheetProduct(p)}
+                              className="h-full w-full"
+                              title="Ver o cambiar foto"
+                            >
+                              <img
+                                src={photo.dataUrl}
+                                alt={p.nombre}
+                                className="h-full w-full object-cover transition group-hover:scale-105"
+                              />
+                            </button>
+                          ) : isMobile ? (
+                            <button
+                              type="button"
+                              onClick={() => setPhotoSheetProduct(p)}
+                              title="Subir o tomar foto"
+                              className="flex h-full w-full items-center justify-center text-slate-400 hover:bg-slate-200/70 hover:text-brand-600"
+                            >
+                              <Camera className="h-4 w-4" />
+                            </button>
+                          ) : (
+                            <label
+                              title="Elegir foto desde el PC (con compresión)"
+                              className="flex h-full w-full cursor-pointer items-center justify-center text-slate-300 transition hover:bg-slate-200/70 hover:text-brand-600"
+                            >
+                              <ImageIcon className="h-5 w-5" />
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (f) handleQuickPhotoUpload(p, f);
+                                  e.target.value = '';
+                                }}
+                              />
+                            </label>
+                          )}
+
+                          {/* On desktop, quick hover badge opens PC file picker directly; on mobile, tapping opens photo/camera modal */}
+                          {photo && !isMobile && (
+                            <label
+                              title="Cambiar foto desde el PC"
+                              className="absolute bottom-0 right-0 flex h-5 w-5 cursor-pointer items-center justify-center rounded-tl-md bg-slate-900/75 text-white opacity-0 transition hover:bg-brand-600 group-hover:opacity-100"
+                            >
+                              <Camera className="h-3 w-3" />
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (f) handleQuickPhotoUpload(p, f);
+                                  e.target.value = '';
+                                }}
+                              />
+                            </label>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* 3. Producto / Modelo */}
+                      <td className="px-3 py-2.5">
+                        <p className="font-semibold text-slate-900 leading-snug">{p.nombre}</p>
+                        {p.rotacionTier && (
+                          <span className="mt-0.5 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                            Rotación {p.rotacionTier}
+                          </span>
+                        )}
+                      </td>
+
+                      {/* 4. Especificaciones */}
+                      <td className="max-w-[240px] px-3 py-2.5 text-slate-600">
+                        <p className="line-clamp-2 leading-relaxed" title={p.especificaciones}>
+                          {p.especificaciones || '—'}
+                        </p>
+                      </td>
+
+                      {/* 5. Categoría */}
+                      <td className="whitespace-nowrap px-3 py-2.5">
+                        <span className="rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-700">
+                          {p.categoria}
+                        </span>
+                      </td>
+
+                      {/* 6. Cant. */}
+                      <td className="px-2 py-2.5 text-center font-semibold text-slate-800">
+                        {p.cantidad}
+                      </td>
+
+                      {/* 7. Precio Menor */}
+                      <td className="whitespace-nowrap px-2 py-2.5 text-right text-slate-600">
+                        {formatBsCompact(p.precioMenor)}
+                      </td>
+
+                      {/* 8. Precio Mayor */}
+                      <td className="whitespace-nowrap px-2 py-2.5 text-right text-slate-600">
+                        {formatBsCompact(p.precioMayor)}
+                      </td>
+
+                      {/* 9. Precio Final (Inline editable) */}
+                      <td className="whitespace-nowrap px-2 py-2.5 text-right">
+                        <input
+                          type="number"
+                          min={0}
+                          step="any"
+                          value={p.precioFinal}
+                          onChange={(e) =>
+                            saveProduct({
+                              ...p,
+                              precioFinal: round2(Number(e.target.value) || 0),
+                            })
+                          }
+                          className="w-20 rounded-lg border border-slate-200 bg-brand-50/40 px-2 py-1 text-right font-bold text-brand-900 focus:border-brand-500 focus:bg-white focus:outline-none"
+                        />
+                      </td>
+
+                      {/* 10. Estado */}
+                      <td className="px-3 py-2.5">
+                        {p.ventaId ? (
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('sales')}
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold ${STATUS_STYLE[p.estado]}`}
+                            title="Gestionado automáticamente desde Ventas y Abonos"
+                          >
+                            <span>{p.estado}</span>
+                            <span className="font-mono text-[10px] opacity-80">({p.ventaId})</span>
+                          </button>
+                        ) : (
+                          <select
+                            value={p.estado}
+                            onChange={(e) => {
+                              const nextStatus = e.target.value as ProductStatus;
+                              saveProduct({
+                                ...p,
+                                estado: nextStatus,
+                                precioVendidoReal:
+                                  nextStatus === 'Disponible' ? 0 : p.precioVendidoReal,
+                              });
+                            }}
+                            className={`w-full rounded-lg border px-2 py-1 text-[11px] font-semibold focus:outline-none ${STATUS_STYLE[p.estado]}`}
+                          >
+                            {PRODUCT_STATUSES.map((st) => (
+                              <option key={st} value={st}>
+                                {st}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </td>
+
+                      {/* 11. Precio Vendido Real (Bs) — enforces Business Rule #2 */}
+                      <td className="whitespace-nowrap px-2 py-2.5 text-right">
+                        <input
+                          type="number"
+                          min={0}
+                          step="any"
+                          disabled={Boolean(p.ventaId)}
+                          value={p.precioVendidoReal}
+                          onChange={(e) =>
+                            saveProduct({
+                              ...p,
+                              precioVendidoReal: round2(Number(e.target.value) || 0),
+                            })
+                          }
+                          className="w-20 rounded-lg border border-slate-200 px-2 py-1 text-right font-semibold text-emerald-700 focus:border-emerald-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
+                        />
+                      </td>
+
+                      {/* 12. Costo Prorrateado (Bs) */}
+                      <td className="whitespace-nowrap px-2 py-2.5 text-right text-slate-600">
+                        {formatBs(metrics.costoProrrateado)}
+                      </td>
+
+                      {/* 13. Ganancia Neta Ítem (Bs) */}
+                      <td
+                        className={`whitespace-nowrap px-2 py-2.5 text-right font-bold ${
+                          metrics.gananciaNetaItem >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                        }`}
+                      >
+                        {formatBs(metrics.gananciaNetaItem)}
+                      </td>
+
+                      {/* Actions */}
+                      <td className="whitespace-nowrap px-3 py-2.5 text-center">
+                        <div className="inline-flex items-center gap-1">
+                          {canSelectForCombo && (
+                            <button
+                              type="button"
+                              onClick={() => onStartComboSale([p.id])}
+                              title="Vender este producto"
+                              className="rounded-lg p-1.5 text-emerald-600 hover:bg-emerald-50"
+                            >
+                              <ShoppingBag className="h-4 w-4" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingProduct(p);
+                              setModalOpen(true);
+                            }}
+                            title="Editar producto"
+                            className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100"
+                          >
+                            <Edit3 className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (window.confirm(`¿Eliminar ${p.codigo} (${p.nombre})?`)) {
+                                deleteProduct(p.id);
+                              }
+                            }}
+                            title="Eliminar producto"
+                            className="rounded-lg p-1.5 text-rose-500 hover:bg-rose-50"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+            {filteredProducts.length > 0 && (
+              <tfoot>
+                <tr className="border-t-2 border-slate-200 bg-slate-50 font-bold text-slate-900">
+                  <td colSpan={6} className="px-3 py-3 text-right uppercase tracking-wider text-slate-600">
+                    Sumaria Filtrada ({filteredProducts.length} ítems)
+                  </td>
+                  <td className="px-2 py-3 text-center">{totals.cant}</td>
+                  <td className="px-2 py-3 text-right">{formatBsCompact(totals.totalMenor)}</td>
+                  <td className="px-2 py-3 text-right">{formatBsCompact(totals.totalMayor)}</td>
+                  <td className="px-2 py-3 text-right text-brand-700">
+                    {formatBsCompact(totals.totalFinal)}
+                  </td>
+                  <td className="px-3 py-3" />
+                  <td className="px-2 py-3 text-right text-emerald-700">
+                    {formatBsCompact(totals.vendidoReal)}
+                  </td>
+                  <td className="px-2 py-3 text-right">{formatBs(totals.costoProrrateado)}</td>
+                  <td
+                    className={`px-2 py-3 text-right ${
+                      totals.gananciaNeta >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                    }`}
+                  >
+                    {formatBs(totals.gananciaNeta)}
+                  </td>
+                  <td />
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
+      </div>
+
+      {/* Product Create/Edit Modal */}
+      <ProductModal
+        open={modalOpen}
+        editingProduct={editingProduct}
+        defaultBoxId={selectedBoxId}
+        onClose={() => setModalOpen(false)}
+      />
+
+      {/* Photo Preview & Upload / Camera Modal */}
+      {photoSheetProduct && (() => {
+        const liveProd =
+          state.products.find((x) => x.id === photoSheetProduct.id) ?? photoSheetProduct;
+        const livePhoto = liveProd.fotoKey ? photos.get(liveProd.fotoKey) : undefined;
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+            onClick={() => setPhotoSheetProduct(null)}
+          >
+            <div
+              className="relative w-full max-w-lg overflow-hidden rounded-2xl bg-white p-4 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-mono text-xs font-bold text-brand-700">{liveProd.codigo}</p>
+                  <p className="truncate text-sm font-bold text-slate-900">{liveProd.nombre}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPhotoSheetProduct(null)}
+                  className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {livePhoto ? (
+                <img
+                  src={livePhoto.dataUrl}
+                  alt={liveProd.nombre}
+                  className="max-h-[60vh] w-full rounded-xl bg-slate-50 object-contain"
+                />
+              ) : (
+                <div className="flex h-44 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50 text-center text-xs text-slate-500">
+                  <ImageIcon className="mb-2 h-8 w-8 text-slate-300" />
+                  <p>Este producto aún no tiene fotografía.</p>
+                </div>
+              )}
+
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                <span className="text-[11px] text-slate-500">
+                  {isMobile
+                    ? 'Usa galería interna o cámara del celular'
+                    : 'Selecciona una imagen de tu PC'}
+                </span>
+                <PhotoPickerButtons
+                  hasExistingPhoto={Boolean(livePhoto)}
+                  onSelectFile={async (file) => {
+                    await handleQuickPhotoUpload(liveProd, file);
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+    </div>
+  );
+};

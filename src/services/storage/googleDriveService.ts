@@ -1,0 +1,514 @@
+import { AppState, Box, Product, Sale } from '../../types/inventory';
+import { StoredPhotoRecord } from './interfaces';
+import { GOOGLE_SHEETS_SCHEMA } from './googleCloudStub';
+
+export interface GoogleUserProfile {
+  name: string;
+  email: string;
+  picture?: string;
+}
+
+export interface GoogleSession {
+  accessToken: string;
+  expiresAt: number;
+  user: GoogleUserProfile;
+  rootFolderId?: string;
+  exportablesFolderId?: string;
+  fotosFolderId?: string;
+  respaldosFolderId?: string;
+}
+
+export interface DriveFileItem {
+  id: string;
+  name: string;
+  mimeType: string;
+  size?: string;
+  modifiedTime?: string;
+  webViewLink?: string;
+}
+
+const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
+const DRIVE_API = 'https://www.googleapis.com/drive/v3';
+const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
+const SHEETS_API = 'https://sheets.googleapis.com/v4/spreadsheets';
+
+const OAUTH_SCOPES = [
+  'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/spreadsheets',
+  'https://www.googleapis.com/auth/userinfo.email',
+  'https://www.googleapis.com/auth/userinfo.profile',
+].join(' ');
+
+interface GoogleTokenResponse {
+  access_token?: string;
+  expires_in?: number;
+  error?: string;
+  error_description?: string;
+}
+
+interface GoogleGlobal {
+  accounts?: {
+    oauth2?: {
+      initTokenClient: (cfg: {
+        client_id: string;
+        scope: string;
+        callback: (resp: GoogleTokenResponse) => void;
+      }) => {
+        requestAccessToken: (opts?: { prompt?: string }) => void;
+      };
+      revoke?: (token: string, done?: () => void) => void;
+    };
+  };
+}
+
+let gisLoadPromise: Promise<void> | null = null;
+
+/** Dynamically loads Google Identity Services script in the browser */
+export function loadGoogleIdentityScript(): Promise<void> {
+  if (typeof window === 'undefined') return Promise.reject(new Error('No hay navegador activo.'));
+  const w = window as unknown as { google?: GoogleGlobal };
+  if (w.google?.accounts?.oauth2) return Promise.resolve();
+  if (gisLoadPromise) return gisLoadPromise;
+
+  gisLoadPromise = new Promise<void>((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${GIS_SCRIPT_URL}"]`);
+    if (existing) {
+      existing.addEventListener('load', () => resolve());
+      existing.addEventListener('error', () =>
+        reject(new Error('No se pudo cargar Google Identity Services. Verifica tu conexión.'))
+      );
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = GIS_SCRIPT_URL;
+    script.async = true;
+    script.defer = true;
+    script.onload = () => resolve();
+    script.onerror = () => {
+      gisLoadPromise = null;
+      reject(new Error('No se pudo cargar Google Identity Services. Verifica tu conexión a internet.'));
+    };
+    document.head.appendChild(script);
+  });
+
+  return gisLoadPromise;
+}
+
+async function googleFetch(url: string, accessToken: string, init?: RequestInit) {
+  const headers = new Headers(init?.headers ?? {});
+  headers.set('Authorization', `Bearer ${accessToken}`);
+  const res = await fetch(url, { ...init, headers });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => res.statusText);
+    throw new Error(`Google API (${res.status}): ${errText.slice(0, 220)}`);
+  }
+  return res;
+}
+
+/** Authenticates the user with their Google Account via OAuth 2.0 popup (no backend required) */
+export async function signInWithGoogle(
+  clientId: string,
+  rootFolderName: string,
+  configuredRootFolderId?: string
+): Promise<GoogleSession> {
+  const cleanClientId = clientId.trim();
+  if (!cleanClientId) {
+    throw new Error(
+      'Primero ingresa tu Google OAuth 2.0 Client ID (sigue la guía rápida de 5 minutos aquí abajo).'
+    );
+  }
+
+  await loadGoogleIdentityScript();
+  const w = window as unknown as { google?: GoogleGlobal };
+  const oauth2 = w.google?.accounts?.oauth2;
+  if (!oauth2) {
+    throw new Error('Google Identity Services no se inicializó correctamente.');
+  }
+
+  const tokenResp = await new Promise<GoogleTokenResponse>((resolve, reject) => {
+    const client = oauth2.initTokenClient({
+      client_id: cleanClientId,
+      scope: OAUTH_SCOPES,
+      callback: (resp) => {
+        if (resp.error) {
+          reject(new Error(resp.error_description || resp.error));
+        } else if (!resp.access_token) {
+          reject(new Error('Google no devolvió un token de acceso.'));
+        } else {
+          resolve(resp);
+        }
+      },
+    });
+    client.requestAccessToken({ prompt: 'select_account' });
+  });
+
+  const accessToken = tokenResp.access_token!;
+  const expiresAt = Date.now() + ((tokenResp.expires_in ?? 3500) - 60) * 1000;
+
+  // Fetch user profile
+  const userRes = await googleFetch(
+    'https://www.googleapis.com/oauth2/v3/userinfo',
+    accessToken
+  );
+  const userJson = (await userRes.json()) as {
+    name?: string;
+    email?: string;
+    picture?: string;
+  };
+
+  // Ensure standard Drive folder hierarchy: /{RootFolder}/Exportables, /Fotos, /Respaldos
+  const rootFolderId = configuredRootFolderId?.trim()
+    ? configuredRootFolderId.trim()
+    : await ensureDriveFolder(accessToken, rootFolderName || 'Inventario_Amazon_Cochabamba');
+
+  const [exportablesFolderId, fotosFolderId, respaldosFolderId] = await Promise.all([
+    ensureDriveFolder(accessToken, 'Exportables', rootFolderId),
+    ensureDriveFolder(accessToken, 'Fotos', rootFolderId),
+    ensureDriveFolder(accessToken, 'Respaldos', rootFolderId),
+  ]);
+
+  return {
+    accessToken,
+    expiresAt,
+    user: {
+      name: userJson.name || 'Cuenta Google',
+      email: userJson.email || '',
+      picture: userJson.picture,
+    },
+    rootFolderId,
+    exportablesFolderId,
+    fotosFolderId,
+    respaldosFolderId,
+  };
+}
+
+export function revokeGoogleSession(accessToken: string) {
+  try {
+    const w = window as unknown as { google?: GoogleGlobal };
+    w.google?.accounts?.oauth2?.revoke?.(accessToken);
+  } catch {
+    // ignore revoke errors
+  }
+}
+
+/** Finds an existing Drive folder by name (optionally inside parentId) or creates it */
+export async function ensureDriveFolder(
+  accessToken: string,
+  folderName: string,
+  parentId?: string
+): Promise<string> {
+  const escapedName = folderName.replace(/'/g, "\\'");
+  const parentClause = parentId ? ` and '${parentId}' in parents` : ` and 'root' in parents`;
+  const q = `mimeType='application/vnd.google-apps.folder' and name='${escapedName}' and trashed=false${parentClause}`;
+
+  const searchRes = await googleFetch(
+    `${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id,name)&pageSize=5`,
+    accessToken
+  );
+  const searchData = (await searchRes.json()) as { files?: Array<{ id: string }> };
+  if (searchData.files && searchData.files.length > 0) {
+    return searchData.files[0].id;
+  }
+
+  const createRes = await googleFetch(`${DRIVE_API}/files?fields=id`, accessToken, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: folderName,
+      mimeType: 'application/vnd.google-apps.folder',
+      ...(parentId ? { parents: [parentId] } : {}),
+    }),
+  });
+  const created = (await createRes.json()) as { id: string };
+  return created.id;
+}
+
+/** Uploads any Blob (Excel .xlsx, PDF .pdf, JSON, or WebP photo) to Google Drive */
+export async function uploadBlobToDrive(
+  accessToken: string,
+  params: {
+    blob: Blob;
+    fileName: string;
+    mimeType: string;
+    folderId: string;
+    overwriteExisting?: boolean;
+  }
+): Promise<DriveFileItem> {
+  let existingFileId: string | null = null;
+
+  if (params.overwriteExisting) {
+    const escaped = params.fileName.replace(/'/g, "\\'");
+    const q = `name='${escaped}' and '${params.folderId}' in parents and trashed=false`;
+    const findRes = await googleFetch(
+      `${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id)&pageSize=1`,
+      accessToken
+    );
+    const found = (await findRes.json()) as { files?: Array<{ id: string }> };
+    if (found.files && found.files.length > 0) {
+      existingFileId = found.files[0].id;
+    }
+  }
+
+  const boundary = `-------cajas_amazon_cbb_${Date.now()}`;
+  const metadata = existingFileId
+    ? { name: params.fileName }
+    : { name: params.fileName, parents: [params.folderId] };
+
+  const multipartBody = new Blob(
+    [
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,
+      JSON.stringify(metadata),
+      `\r\n--${boundary}\r\nContent-Type: ${params.mimeType}\r\n\r\n`,
+      params.blob,
+      `\r\n--${boundary}--`,
+    ],
+    { type: `multipart/related; boundary=${boundary}` }
+  );
+
+  const endpoint = existingFileId
+    ? `${DRIVE_UPLOAD_API}/files/${existingFileId}?uploadType=multipart&fields=id,name,mimeType,size,modifiedTime,webViewLink`
+    : `${DRIVE_UPLOAD_API}/files?uploadType=multipart&fields=id,name,mimeType,size,modifiedTime,webViewLink`;
+
+  const res = await googleFetch(endpoint, accessToken, {
+    method: existingFileId ? 'PATCH' : 'POST',
+    headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+    body: multipartBody,
+  });
+
+  return (await res.json()) as DriveFileItem;
+}
+
+/** Lists files inside a Drive folder (e.g., Exportables/) ordered by newest first */
+export async function listDriveFolderFiles(
+  accessToken: string,
+  folderId: string
+): Promise<DriveFileItem[]> {
+  const q = `'${folderId}' in parents and trashed=false and mimeType!='application/vnd.google-apps.folder'`;
+  const res = await googleFetch(
+    `${DRIVE_API}/files?q=${encodeURIComponent(q)}&orderBy=modifiedTime desc&pageSize=40&fields=files(id,name,mimeType,size,modifiedTime,webViewLink)`,
+    accessToken
+  );
+  const json = (await res.json()) as { files?: DriveFileItem[] };
+  return json.files ?? [];
+}
+
+/** Downloads a binary file directly from Google Drive */
+export async function downloadDriveFileBlob(
+  accessToken: string,
+  fileId: string
+): Promise<Blob> {
+  const res = await googleFetch(`${DRIVE_API}/files/${fileId}?alt=media`, accessToken);
+  return await res.blob();
+}
+
+/** Uploads all local compressed product photos into /{RootFolder}/Fotos/{boxCode}/{productCode}.webp */
+export async function syncPhotosToGoogleDrive(
+  accessToken: string,
+  fotosRootFolderId: string,
+  photos: Map<string, StoredPhotoRecord>,
+  onProgress?: (done: number, total: number) => void
+): Promise<{ uploaded: number }> {
+  const records = Array.from(photos.values());
+  const boxFolderCache = new Map<string, string>();
+  let uploaded = 0;
+
+  for (let i = 0; i < records.length; i++) {
+    const rec = records[i];
+    let boxFolderId = boxFolderCache.get(rec.boxCode);
+    if (!boxFolderId) {
+      boxFolderId = await ensureDriveFolder(accessToken, rec.boxCode, fotosRootFolderId);
+      boxFolderCache.set(rec.boxCode, boxFolderId);
+    }
+
+    const blob = await (await fetch(rec.dataUrl)).blob();
+    await uploadBlobToDrive(accessToken, {
+      blob,
+      fileName: rec.fileName || `${rec.productCode}.webp`,
+      mimeType: blob.type || 'image/webp',
+      folderId: boxFolderId,
+      overwriteExisting: true,
+    });
+
+    uploaded++;
+    onProgress?.(uploaded, records.length);
+  }
+
+  return { uploaded };
+}
+
+const SYNC_STATE_FILENAME = 'cajas_amazon_cbb_sync.json';
+
+/** Saves full app tabular state snapshot to /{RootFolder}/Respaldos/cajas_amazon_cbb_sync.json */
+export async function saveAppStateToDrive(
+  accessToken: string,
+  respaldosFolderId: string,
+  state: AppState
+): Promise<DriveFileItem> {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  return uploadBlobToDrive(accessToken, {
+    blob,
+    fileName: SYNC_STATE_FILENAME,
+    mimeType: 'application/json',
+    folderId: respaldosFolderId,
+    overwriteExisting: true,
+  });
+}
+
+/** Loads the latest app state snapshot from Google Drive (for PC <-> Mobile sync) */
+export async function loadAppStateFromDrive(
+  accessToken: string,
+  respaldosFolderId: string
+): Promise<string | null> {
+  const q = `name='${SYNC_STATE_FILENAME}' and '${respaldosFolderId}' in parents and trashed=false`;
+  const res = await googleFetch(
+    `${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id)&pageSize=1`,
+    accessToken
+  );
+  const json = (await res.json()) as { files?: Array<{ id: string }> };
+  if (!json.files || json.files.length === 0) return null;
+
+  const blob = await downloadDriveFileBlob(accessToken, json.files[0].id);
+  return await blob.text();
+}
+
+/**
+ * Syncs Cajas, Productos, Ventas_y_Abonos, and Historial_Abonos into Google Sheets API v4.
+ * If spreadsheetId is empty, creates a new Spreadsheet automatically with the 4 required tabs.
+ */
+export async function syncTablesToGoogleSheets(
+  accessToken: string,
+  existingSpreadsheetId: string,
+  payload: { boxes: Box[]; products: Product[]; sales: Sale[] }
+): Promise<{ spreadsheetId: string; spreadsheetUrl: string; rowsWritten: number }> {
+  let spreadsheetId = existingSpreadsheetId.trim();
+
+  if (!spreadsheetId) {
+    const createRes = await googleFetch(SHEETS_API, accessToken, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        properties: { title: 'Inventario Cajas Amazon Cochabamba (Bs)' },
+        sheets: GOOGLE_SHEETS_SCHEMA.tabs.map((t) => ({ properties: { title: t.name } })),
+      }),
+    });
+    const created = (await createRes.json()) as { spreadsheetId: string };
+    spreadsheetId = created.spreadsheetId;
+  } else {
+    // Ensure required tabs exist in existing spreadsheet
+    const metaRes = await googleFetch(
+      `${SHEETS_API}/${spreadsheetId}?fields=sheets.properties.title`,
+      accessToken
+    );
+    const meta = (await metaRes.json()) as {
+      sheets?: Array<{ properties?: { title?: string } }>;
+    };
+    const existingTitles = new Set(
+      (meta.sheets ?? []).map((s) => s.properties?.title).filter(Boolean)
+    );
+    const missingTabs = GOOGLE_SHEETS_SCHEMA.tabs.filter((t) => !existingTitles.has(t.name));
+    if (missingTabs.length > 0) {
+      await googleFetch(`${SHEETS_API}/${spreadsheetId}:batchUpdate`, accessToken, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requests: missingTabs.map((t) => ({
+            addSheet: { properties: { title: t.name } },
+          })),
+        }),
+      });
+    }
+  }
+
+  const boxRows = [
+    [...GOOGLE_SHEETS_SCHEMA.tabs[0].columns],
+    ...payload.boxes.map((b) => [
+      b.id,
+      b.codigo,
+      b.nombre,
+      b.proveedor,
+      b.fechaCompra,
+      b.costoPagadoBs,
+      b.tipoCambioBsUsd,
+      b.estadoLote,
+      b.notas,
+    ]),
+  ];
+
+  const productRows = [
+    [...GOOGLE_SHEETS_SCHEMA.tabs[1].columns],
+    ...payload.products.map((p) => [
+      p.id,
+      p.boxId,
+      p.codigo,
+      p.fotoKey ?? '',
+      p.fotoNombre ?? '',
+      p.nombre,
+      p.especificaciones,
+      p.categoria,
+      p.rotacionTier ?? '',
+      p.cantidad,
+      p.precioMenor,
+      p.precioMayor,
+      p.precioVentaRapida,
+      p.precioFace,
+      p.precioFinal,
+      p.estado,
+      p.precioVendidoReal,
+      p.ventaId ?? '',
+    ]),
+  ];
+
+  const saleRows = [
+    [...GOOGLE_SHEETS_SCHEMA.tabs[2].columns],
+    ...payload.sales.map((s) => [
+      s.id,
+      s.fecha,
+      s.cliente,
+      s.telefono,
+      JSON.stringify(s.items),
+      s.totalVenta,
+      s.totalPagado,
+      s.saldoPendiente,
+      s.entregado ? 'Sí' : 'No',
+      s.estadoPago,
+      s.notas,
+    ]),
+  ];
+
+  const abonoRows = [
+    [...GOOGLE_SHEETS_SCHEMA.tabs[3].columns],
+    ...payload.sales.flatMap((s) =>
+      s.abonos.map((a) => [a.id, s.id, a.fecha, a.montoBs, a.metodo, a.nota])
+    ),
+  ];
+
+  // Clear old values then write fresh rows
+  await googleFetch(`${SHEETS_API}/${spreadsheetId}/values:batchClear`, accessToken, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ranges: ['Cajas!A1:Z5000', 'Productos!A1:Z5000', 'Ventas_y_Abonos!A1:Z5000', 'Historial_Abonos!A1:Z5000'],
+    }),
+  });
+
+  await googleFetch(`${SHEETS_API}/${spreadsheetId}/values:batchUpdate`, accessToken, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      valueInputOption: 'USER_ENTERED',
+      data: [
+        { range: 'Cajas!A1', values: boxRows },
+        { range: 'Productos!A1', values: productRows },
+        { range: 'Ventas_y_Abonos!A1', values: saleRows },
+        { range: 'Historial_Abonos!A1', values: abonoRows },
+      ],
+    }),
+  });
+
+  return {
+    spreadsheetId,
+    spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+    rowsWritten: boxRows.length + productRows.length + saleRows.length + abonoRows.length,
+  };
+}

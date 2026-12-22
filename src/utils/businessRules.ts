@@ -1,0 +1,458 @@
+import {
+  AuditEntry,
+  Box,
+  BoxSummaryKPIs,
+  Product,
+  ProductComputedMetrics,
+  ProductStatus,
+  Sale,
+  SalePaymentStatus,
+} from '../types/inventory';
+
+export const PRODUCT_STATUSES: ProductStatus[] = [
+  'Disponible',
+  'Reservado',
+  'Entregado (Pago Parcial)',
+  'Vendido (100% pagado)',
+  'Uso Personal / Regalo',
+];
+
+export const DEFAULT_CATEGORIES: string[] = [
+  'Electrónica y Seguridad',
+  'Audio y Electrónica',
+  'Herramientas',
+  'Salud y Bienestar',
+  'Iluminación y Hogar',
+  'Hogar y Cocina',
+  'Belleza y Cuidado',
+  'Deporte y Rehabilitación',
+  'Fotografía y Accesorios',
+  'Accesorios Auto',
+  'Gaming y Computación',
+  'Accesorios y Varios',
+];
+
+export function formatBs(value: number, decimals = 2): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  return `Bs ${safe.toLocaleString('es-BO', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  })}`;
+}
+
+export function formatBsCompact(value: number): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  const hasCents = Math.abs(safe - Math.round(safe)) > 0.005;
+  return `Bs ${safe.toLocaleString('es-BO', {
+    minimumFractionDigits: hasCents ? 2 : 0,
+    maximumFractionDigits: hasCents ? 2 : 0,
+  })}`;
+}
+
+export function formatPct(value: number, decimals = 1): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  return `${safe.toLocaleString('es-BO', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  })}%`;
+}
+
+export function round2(value: number): number {
+  return Math.round((Number.isFinite(value) ? value : 0) * 100) / 100;
+}
+
+export function createId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+/**
+ * Normalizes raw status strings from Excel or user input into canonical ProductStatus.
+ */
+export function normalizeProductStatus(raw: string | undefined | null): ProductStatus {
+  const txt = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  if (!txt || txt === 'disponible' || txt === 'pendiente' || txt === 'en stock' || txt === 'stock') {
+    return 'Disponible';
+  }
+  if (txt.includes('reserv')) {
+    return 'Reservado';
+  }
+  if (txt.includes('parcial') || txt.includes('entregado') || txt.includes('fiado') || txt.includes('abono')) {
+    return 'Entregado (Pago Parcial)';
+  }
+  if (txt.includes('vendid') || txt.includes('pagado') || txt.includes('cobrado')) {
+    return 'Vendido (100% pagado)';
+  }
+  if (txt.includes('personal') || txt.includes('regalo') || txt.includes('propio') || txt.includes('retenido')) {
+    return 'Uso Personal / Regalo';
+  }
+  return 'Disponible';
+}
+
+/**
+ * Mandatory Business Rule #2:
+ * "Si un ítem tiene Precio Vendido Real > 0, no puede quedar como 'Disponible'."
+ */
+export function enforceProductBusinessRules(
+  product: Product,
+  linkedSale?: Sale | null
+): { product: Product; autoFixedReason?: string } {
+  const sanitized: Product = {
+    ...product,
+    cantidad: Math.max(0, Number(product.cantidad) || 0),
+    precioMenor: Math.max(0, Number(product.precioMenor) || 0),
+    precioMayor: Math.max(0, Number(product.precioMayor) || 0),
+    precioVentaRapida: Math.max(
+      0,
+      Number(product.precioVentaRapida) || Number(product.precioMenor) || 0
+    ),
+    precioFace: Math.max(0, Number(product.precioFace) || Number(product.precioMayor) || 0),
+    precioFinal: Math.max(0, Number(product.precioFinal) || 0),
+    precioVendidoReal: Math.max(0, Number(product.precioVendidoReal) || 0),
+  };
+
+  // If linked to an active sale, status is automatically driven by the sale state.
+  if (linkedSale) {
+    const derivedStatus = deriveProductStatusFromSale(linkedSale);
+    const saleItem = linkedSale.items.find((i) => i.productId === sanitized.id);
+    const updated: Product = {
+      ...sanitized,
+      estado: derivedStatus,
+      ventaId: linkedSale.id,
+      precioVendidoReal: saleItem ? round2(saleItem.precioAcordado) : sanitized.precioVendidoReal,
+    };
+    return { product: updated };
+  }
+
+  // Standalone item rule: cannot remain "Disponible" if Precio Vendido Real > 0
+  if (sanitized.precioVendidoReal > 0 && sanitized.estado === 'Disponible') {
+    return {
+      product: {
+        ...sanitized,
+        estado: 'Vendido (100% pagado)',
+      },
+      autoFixedReason: `Ítem ${sanitized.codigo} (${sanitized.nombre}) tenía Precio Vendido Real = ${formatBsCompact(sanitized.precioVendidoReal)} con estado "Disponible". Corregido automáticamente a "Vendido (100% pagado)".`,
+    };
+  }
+
+  return { product: sanitized };
+}
+
+/**
+ * Derives payment status and totals for a Sale from its Abonos.
+ */
+export function recalculateSale(sale: Sale): Sale {
+  const totalVenta = round2(Math.max(0, Number(sale.totalVenta) || 0));
+  const totalPagado = round2(
+    sale.abonos.reduce((acc, abono) => acc + Math.max(0, Number(abono.montoBs) || 0), 0)
+  );
+  const saldoPendiente = round2(Math.max(0, totalVenta - totalPagado));
+
+  let estadoPago: SalePaymentStatus;
+  if (totalVenta > 0 && saldoPendiente <= 0.01) {
+    estadoPago = 'Pagado 100%';
+  } else if (totalPagado > 0) {
+    estadoPago = 'Pago Parcial';
+  } else {
+    estadoPago = 'Sin Abonos';
+  }
+
+  return {
+    ...sale,
+    totalVenta,
+    totalPagado,
+    saldoPendiente: estadoPago === 'Pagado 100%' ? 0 : saldoPendiente,
+    estadoPago,
+  };
+}
+
+/**
+ * Mandatory Business Rule #3:
+ * Automatic product status transitions based on linked Sale & Abonos.
+ */
+export function deriveProductStatusFromSale(sale: Sale): ProductStatus {
+  const recalculated = recalculateSale(sale);
+  if (recalculated.estadoPago === 'Pagado 100%') {
+    return 'Vendido (100% pagado)';
+  }
+  if (recalculated.entregado) {
+    return 'Entregado (Pago Parcial)';
+  }
+  return 'Reservado';
+}
+
+/**
+ * Synchronizes all products with their linked sales AND enforces business rule #2 globally.
+ */
+export function syncProductsAndSales(
+  products: Product[],
+  sales: Sale[]
+): { products: Product[]; sales: Sale[]; fixes: AuditEntry[] } {
+  const normalizedSales = sales.map(recalculateSale);
+  const saleById = new Map<string, Sale>(normalizedSales.map((s) => [s.id, s]));
+  const productToSale = new Map<string, Sale>();
+
+  for (const s of normalizedSales) {
+    for (const item of s.items) {
+      productToSale.set(item.productId, s);
+    }
+  }
+
+  const fixes: AuditEntry[] = [];
+  const nextProducts = products.map((prod) => {
+    const linkedSale = productToSale.get(prod.id) ?? (prod.ventaId ? saleById.get(prod.ventaId) : undefined);
+    // Clean dangling ventaId if sale was deleted
+    const cleanProd = linkedSale ? prod : { ...prod, ventaId: null };
+    const { product: enforced, autoFixedReason } = enforceProductBusinessRules(cleanProd, linkedSale);
+    if (autoFixedReason) {
+      fixes.push({
+        id: createId('aud'),
+        timestamp: new Date().toISOString(),
+        tipo: 'correccion_estado',
+        mensaje: autoFixedReason,
+      });
+    }
+    return enforced;
+  });
+
+  return { products: nextProducts, sales: normalizedSales, fixes };
+}
+
+/**
+ * Allocates a combo/negotiated sale total proportionally across selected items.
+ */
+export function allocateComboPrices(
+  items: Array<{
+    productId: string;
+    boxId: string;
+    codigo: string;
+    nombre: string;
+    cantidad: number;
+    precioLista: number;
+  }>,
+  totalVenta: number
+) {
+  const sumLista = items.reduce((acc, it) => acc + Math.max(0, it.precioLista), 0);
+  if (items.length === 0) return [];
+  if (sumLista <= 0) {
+    const equalShare = round2(totalVenta / items.length);
+    return items.map((it, idx) => ({
+      ...it,
+      precioAcordado:
+        idx === items.length - 1
+          ? round2(totalVenta - equalShare * (items.length - 1))
+          : equalShare,
+    }));
+  }
+
+  let running = 0;
+  return items.map((it, idx) => {
+    if (idx === items.length - 1) {
+      return {
+        ...it,
+        precioAcordado: round2(Math.max(0, totalVenta - running)),
+      };
+    }
+    const share = round2((it.precioLista / sumLista) * totalVenta);
+    running = round2(running + share);
+    return {
+      ...it,
+      precioAcordado: share,
+    };
+  });
+}
+
+/**
+ * Computes prorated cost, totals, real collected vs receivable, and net profit per product.
+ */
+export function computeProductMetrics(
+  product: Product,
+  box: Box | undefined,
+  boxTotalUnits: number,
+  salesById: Map<string, Sale>
+): ProductComputedMetrics {
+  const qty = Math.max(0, product.cantidad);
+  const totalMenor = round2(qty * product.precioMenor);
+  const totalMayor = round2(qty * product.precioMayor);
+  const totalVentaRapida = round2(qty * product.precioVentaRapida);
+  const totalFace = round2(qty * product.precioFace);
+  const totalFinal = round2(qty * product.precioFinal);
+
+  const costoBox = box ? Math.max(0, box.costoPagadoBs) : 0;
+  const costoUnitario = boxTotalUnits > 0 ? costoBox / boxTotalUnits : 0;
+  const costoProrrateado = round2(qty * costoUnitario);
+
+  let cobradoRealItem = 0;
+  let porCobrarItem = 0;
+
+  if (product.ventaId && salesById.has(product.ventaId)) {
+    const sale = salesById.get(product.ventaId)!;
+    const saleItem = sale.items.find((i) => i.productId === product.id);
+    const itemTotal = saleItem ? saleItem.precioAcordado : product.precioVendidoReal;
+    const paidRatio =
+      sale.totalVenta > 0 ? Math.min(1, sale.totalPagado / sale.totalVenta) : sale.totalPagado > 0 ? 1 : 0;
+    cobradoRealItem = round2(itemTotal * paidRatio);
+    porCobrarItem = round2(Math.max(0, itemTotal - cobradoRealItem));
+  } else if (product.estado === 'Vendido (100% pagado)') {
+    cobradoRealItem = round2(product.precioVendidoReal > 0 ? product.precioVendidoReal : totalFinal);
+    porCobrarItem = 0;
+  } else if (product.estado === 'Entregado (Pago Parcial)') {
+    // Standalone partial item without linked sale record
+    cobradoRealItem = round2(product.precioVendidoReal);
+    porCobrarItem = round2(Math.max(0, totalFinal - product.precioVendidoReal));
+  } else if (product.estado === 'Uso Personal / Regalo') {
+    cobradoRealItem = 0;
+    porCobrarItem = 0;
+  }
+
+  // Ganancia Neta Ítem (Bs):
+  // - Si está vendido/parcial con precio real: precioVendidoReal - costoProrrateado
+  // - Si es Uso Personal / Regalo: -costoProrrateado (o 0 ingreso menos costo)
+  // - Si está Disponible / Reservado: ganancia proyectada (totalFinal - costoProrrateado)
+  let gananciaNetaItem: number;
+  if (product.estado === 'Uso Personal / Regalo') {
+    gananciaNetaItem = round2(-costoProrrateado);
+  } else if (product.precioVendidoReal > 0) {
+    gananciaNetaItem = round2(product.precioVendidoReal - costoProrrateado);
+  } else {
+    gananciaNetaItem = round2(totalFinal - costoProrrateado);
+  }
+
+  return {
+    totalMenor,
+    totalMayor,
+    totalVentaRapida,
+    totalFace,
+    totalFinal,
+    costoProrrateado,
+    gananciaNetaItem,
+    cobradoRealItem,
+    porCobrarItem,
+  };
+}
+
+/**
+ * Computes full Box KPIs (either for a single box or consolidated across all boxes).
+ */
+export function computeBoxSummary(
+  boxes: Box[],
+  products: Product[],
+  sales: Sale[],
+  selectedBoxId: string | 'ALL'
+): BoxSummaryKPIs {
+  const targetBoxes =
+    selectedBoxId === 'ALL' ? boxes : boxes.filter((b) => b.id === selectedBoxId);
+  const targetBoxIds = new Set(targetBoxes.map((b) => b.id));
+  const targetProducts = products.filter((p) => targetBoxIds.has(p.boxId));
+
+  const boxMap = new Map<string, Box>(boxes.map((b) => [b.id, b]));
+  const salesMap = new Map<string, Sale>(sales.map((s) => [s.id, recalculateSale(s)]));
+
+  // Total units per box for exact prorated cost
+  const unitsByBox = new Map<string, number>();
+  for (const p of products) {
+    unitsByBox.set(p.boxId, (unitsByBox.get(p.boxId) ?? 0) + Math.max(0, p.cantidad));
+  }
+
+  const costoBaseCaja = round2(
+    targetBoxes.reduce((acc, b) => acc + Math.max(0, b.costoPagadoBs), 0)
+  );
+  const avgTc =
+    targetBoxes.length > 0
+      ? targetBoxes.reduce((acc, b) => acc + (b.tipoCambioBsUsd || 11.8), 0) / targetBoxes.length
+      : 11.8;
+  const costoBaseUsd = avgTc > 0 ? round2(costoBaseCaja / avgTc) : 0;
+
+  let totalUnidades = 0;
+  let proyeccionVentaRapida = 0;
+  let proyeccionFace = 0;
+  let proyeccionPrecioMenor = 0;
+  let proyeccionPrecioMayor = 0;
+  let proyeccionPrecioFinal = 0;
+  let proyeccionSoloEnVenta = 0;
+  let valorUsoPersonal = 0;
+  let ingresoCobradoReal = 0;
+  let porCobrarCalle = 0;
+
+  const conteoPorEstado: Record<ProductStatus, number> = {
+    Disponible: 0,
+    Reservado: 0,
+    'Entregado (Pago Parcial)': 0,
+    'Vendido (100% pagado)': 0,
+    'Uso Personal / Regalo': 0,
+  };
+
+  for (const p of targetProducts) {
+    const box = boxMap.get(p.boxId);
+    const metrics = computeProductMetrics(p, box, unitsByBox.get(p.boxId) ?? 0, salesMap);
+
+    totalUnidades += Math.max(0, p.cantidad);
+    proyeccionVentaRapida += metrics.totalVentaRapida;
+    proyeccionFace += metrics.totalFace;
+    proyeccionPrecioMenor += metrics.totalMenor;
+    proyeccionPrecioMayor += metrics.totalMayor;
+    proyeccionPrecioFinal += metrics.totalFinal;
+
+    if (p.estado === 'Uso Personal / Regalo') {
+      valorUsoPersonal += metrics.totalFinal;
+    } else {
+      proyeccionSoloEnVenta += metrics.totalFinal;
+    }
+
+    ingresoCobradoReal += metrics.cobradoRealItem;
+    porCobrarCalle += metrics.porCobrarItem;
+    conteoPorEstado[p.estado] = (conteoPorEstado[p.estado] ?? 0) + 1;
+  }
+
+  proyeccionVentaRapida = round2(proyeccionVentaRapida);
+  proyeccionFace = round2(proyeccionFace);
+  proyeccionPrecioMenor = round2(proyeccionPrecioMenor);
+  proyeccionPrecioMayor = round2(proyeccionPrecioMayor);
+  proyeccionPrecioFinal = round2(proyeccionPrecioFinal);
+  proyeccionSoloEnVenta = round2(proyeccionSoloEnVenta);
+  valorUsoPersonal = round2(valorUsoPersonal);
+  ingresoCobradoReal = round2(ingresoCobradoReal);
+  porCobrarCalle = round2(porCobrarCalle);
+
+  // Regla obligatoria #2:
+  // Utilidad Neta Proyectada = Ingreso Proyectado Precio Final - Costo Pagado de la Caja
+  const utilidadNetaProyectada = round2(proyeccionPrecioFinal - costoBaseCaja);
+  const roiProyectadoPct =
+    costoBaseCaja > 0 ? round2((utilidadNetaProyectada / costoBaseCaja) * 100) : 0;
+
+  const porcentajeRecuperacionReal =
+    costoBaseCaja > 0 ? round2((ingresoCobradoReal / costoBaseCaja) * 100) : 0;
+  const utilidadRealEnMano = round2(ingresoCobradoReal - costoBaseCaja);
+
+  const singleBox = selectedBoxId !== 'ALL' ? targetBoxes[0] : undefined;
+
+  return {
+    boxId: singleBox ? singleBox.id : 'ALL',
+    boxCodigo: singleBox ? singleBox.codigo : 'TODAS LAS CAJAS',
+    boxNombre: singleBox ? singleBox.nombre : `Consolidado (${targetBoxes.length} cajas)`,
+    totalItems: targetProducts.length,
+    totalUnidades,
+    costoBaseCaja,
+    costoBaseUsd,
+    costoUnitarioPromedio: totalUnidades > 0 ? round2(costoBaseCaja / totalUnidades) : 0,
+    proyeccionVentaRapida,
+    proyeccionFace,
+    proyeccionPrecioMenor,
+    proyeccionPrecioMayor,
+    proyeccionPrecioFinal,
+    proyeccionSoloEnVenta,
+    valorUsoPersonal,
+    utilidadNetaProyectada,
+    roiProyectadoPct,
+    ingresoCobradoReal,
+    porCobrarCalle,
+    totalComprometidoVentas: round2(ingresoCobradoReal + porCobrarCalle),
+    porcentajeRecuperacionReal,
+    utilidadRealEnMano,
+    conteoPorEstado,
+  };
+}

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.DS_Store
+*.local
+Thumbs.db
+
+# Carpetas locales de trabajo (no se suben a GitHub)
+fotos/
+/*.xlsx
+!public/samples/*.xlsx

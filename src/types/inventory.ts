@@ -1,0 +1,155 @@
+export type ProductStatus =
+  | 'Disponible'
+  | 'Reservado'
+  | 'Entregado (Pago Parcial)'
+  | 'Vendido (100% pagado)'
+  | 'Uso Personal / Regalo';
+
+export type PaymentMethod = 'Efectivo' | 'QR' | 'Transferencia';
+
+export type SalePaymentStatus = 'Sin Abonos' | 'Pago Parcial' | 'Pagado 100%';
+
+export type RotationTier = 'A' | 'A/B' | 'B' | 'B/C' | 'C' | '';
+
+export interface Box {
+  id: string;
+  codigo: string; // e.g., CAJA-01, CAJA-02-11, CAJA-03-12
+  nombre: string;
+  proveedor: string;
+  fechaCompra: string; // YYYY-MM-DD
+  costoPagadoBs: number;
+  tipoCambioBsUsd: number; // e.g., 11.80 Bs/USD
+  estadoLote: 'Activa' | 'Planificada' | 'Liquidada';
+  notas: string;
+  createdAt: string;
+}
+
+export interface Product {
+  id: string;
+  boxId: string;
+  codigo: string; // e.g., C01-001, C02-001
+  fotoKey?: string; // Key in IPhotoStorage (e.g., "CAJA-01/C01-001")
+  fotoNombre?: string; // Display/export name (e.g., "C01-001.webp")
+  nombre: string; // Producto / Modelo
+  especificaciones: string; // Especificaciones y Detalles
+  categoria: string;
+  rotacionTier?: RotationTier; // Preserves A/B, B, B/C, C from Caja 02-11
+  cantidad: number; // Cant.
+  precioMenor: number; // Precio Menor (Bs) — unitario
+  precioMayor: number; // Precio Mayor (Bs) — unitario
+  precioVentaRapida: number; // Proyección Venta Rápida (Bs) — unitario
+  precioFace: number; // Proyección Publicado Face (Bs) — unitario
+  precioFinal: number; // Precio Final (Bs) — unitario
+  estado: ProductStatus;
+  precioVendidoReal: number; // Precio Vendido Real (Bs) — monto total vendido del ítem
+  ventaId?: string | null; // FK to Sale (Ventas_y_Abonos)
+  notas?: string;
+}
+
+export interface SaleItem {
+  productId: string;
+  boxId: string;
+  codigo: string;
+  nombre: string;
+  cantidad: number;
+  precioLista: number; // Precio Final * cantidad al momento de la venta
+  precioAcordado: number; // Monto asignado a este ítem dentro del combo/venta
+}
+
+export interface PaymentRecord {
+  id: string;
+  fecha: string; // YYYY-MM-DD
+  montoBs: number;
+  metodo: PaymentMethod;
+  nota: string;
+}
+
+export interface Sale {
+  id: string; // e.g., VTA-0001
+  fecha: string; // YYYY-MM-DD
+  cliente: string;
+  telefono: string;
+  items: SaleItem[];
+  totalVenta: number; // Puede diferir de la suma de precios lista por descuento combo
+  totalPagado: number; // Calculado desde abonos
+  saldoPendiente: number; // max(0, totalVenta - totalPagado)
+  entregado: boolean; // Si los productos ya fueron entregados al cliente
+  estadoPago: SalePaymentStatus;
+  abonos: PaymentRecord[];
+  notas: string;
+}
+
+export interface AuditEntry {
+  id: string;
+  timestamp: string;
+  tipo: 'correccion_estado' | 'correccion_formula' | 'importacion' | 'advertencia';
+  mensaje: string;
+  detalle?: string;
+}
+
+export interface CloudSyncConfig {
+  provider: 'local' | 'google_workspace';
+  googleClientId: string;
+  spreadsheetId: string;
+  driveFolderId: string;
+  driveRootFolderName: string;
+  autoCompressImages: boolean;
+  maxImageDimensionPx: number;
+  imageQuality: number; // 0.4 - 0.95
+  lastLocalSaveAt?: string;
+  lastCloudSyncAt?: string;
+}
+
+export interface AppState {
+  version: number;
+  boxes: Box[];
+  products: Product[];
+  sales: Sale[];
+  auditLogs: AuditEntry[];
+  cloudConfig: CloudSyncConfig;
+  seededSamplesLoaded: boolean;
+}
+
+export interface ProductComputedMetrics {
+  totalMenor: number;
+  totalMayor: number;
+  totalVentaRapida: number;
+  totalFace: number;
+  totalFinal: number;
+  costoProrrateado: number;
+  gananciaNetaItem: number;
+  cobradoRealItem: number;
+  porCobrarItem: number;
+}
+
+export interface BoxSummaryKPIs {
+  boxId: string;
+  boxCodigo: string;
+  boxNombre: string;
+  totalItems: number;
+  totalUnidades: number;
+  costoBaseCaja: number;
+  costoBaseUsd: number;
+  costoUnitarioPromedio: number;
+  proyeccionVentaRapida: number;
+  proyeccionFace: number;
+  proyeccionPrecioMenor: number;
+  proyeccionPrecioMayor: number;
+  proyeccionPrecioFinal: number;
+  proyeccionSoloEnVenta: number;
+  valorUsoPersonal: number;
+  /** Regla #2: Ingreso Proyectado Precio Final - Costo Pagado de la Caja */
+  utilidadNetaProyectada: number;
+  roiProyectadoPct: number;
+  /** Dinero efectivamente cobrado (en mano) */
+  ingresoCobradoReal: number;
+  /** Saldos pendientes en ventas con pago parcial o crédito */
+  porCobrarCalle: number;
+  /** Total comprometido en ventas (cobrado + por cobrar) */
+  totalComprometidoVentas: number;
+  /** % de recuperación real de la caja = (Cobrado Real / Costo Base) * 100 */
+  porcentajeRecuperacionReal: number;
+  /** Utilidad neta real sobre dinero ya en mano = Cobrado Real - Costo Base */
+  utilidadRealEnMano: number;
+  conteoPorEstado: Record<ProductStatus, number>;
+}

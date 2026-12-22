@@ -1,0 +1,1451 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AppState,
+  AuditEntry,
+  Box,
+  CloudSyncConfig,
+  PaymentMethod,
+  PaymentRecord,
+  Product,
+  Sale,
+  SaleItem,
+} from '../types/inventory';
+import {
+  allocateComboPrices,
+  createId,
+  enforceProductBusinessRules,
+  formatBsCompact,
+  recalculateSale,
+  round2,
+  syncProductsAndSales,
+} from '../utils/businessRules';
+import { compressImageBlob, CompressedImageResult } from '../utils/imageCompressor';
+import { LocalStorageDataRepository } from '../services/storage/localStorageRepo';
+import { buildCanonicalPhotoKey, IndexedDbPhotoStorage } from '../services/storage/indexedDbPhotos';
+import { StoredPhotoRecord } from '../services/storage/interfaces';
+import {
+  buildInventoryExcelBlob,
+  ExcelImportResult,
+  exportInventoryToExcel,
+  importExcelWorkbook,
+} from '../services/excel/excelService';
+import {
+  downloadBlobLocally,
+  generateInventoryPdfBlob,
+  openPdfForPrint,
+  PdfReportType,
+} from '../services/pdf/pdfService';
+import {
+  downloadDriveFileBlob,
+  DriveFileItem,
+  GoogleSession,
+  listDriveFolderFiles,
+  loadAppStateFromDrive,
+  revokeGoogleSession,
+  saveAppStateToDrive,
+  signInWithGoogle,
+  syncPhotosToGoogleDrive,
+  syncTablesToGoogleSheets,
+  uploadBlobToDrive,
+} from '../services/storage/googleDriveService';
+import {
+  DEFAULT_CLOUD_CONFIG,
+  EMPTY_APP_STATE,
+  INITIAL_BOXES,
+  WORKSPACE_SAMPLE_FILES,
+} from '../services/seed/initialData';
+
+export type ActiveTab =
+  | 'dashboard'
+  | 'inventory'
+  | 'sales'
+  | 'boxes'
+  | 'import_export'
+  | 'cloud';
+
+export interface ToastMessage {
+  id: string;
+  type: 'success' | 'info' | 'warning' | 'error';
+  title: string;
+  detail?: string;
+}
+
+interface InventoryContextValue {
+  state: AppState;
+  photos: Map<string, StoredPhotoRecord>;
+  selectedBoxId: string | 'ALL';
+  setSelectedBoxId: (id: string | 'ALL') => void;
+  activeTab: ActiveTab;
+  setActiveTab: (tab: ActiveTab) => void;
+  isBooting: boolean;
+  isImporting: boolean;
+  toasts: ToastMessage[];
+  dismissToast: (id: string) => void;
+  pushToast: (toast: Omit<ToastMessage, 'id'>) => void;
+
+  // Box actions
+  saveBox: (box: Box) => void;
+  deleteBox: (boxId: string) => void;
+
+  // Product actions
+  saveProduct: (product: Product) => void;
+  deleteProduct: (productId: string) => void;
+  uploadProductPhoto: (
+    boxCode: string,
+    productCode: string,
+    file: File
+  ) => Promise<{ record: StoredPhotoRecord; stats: CompressedImageResult }>;
+  removeProductPhoto: (productId: string) => Promise<void>;
+
+  // Sales & Payments (Ventas_y_Abonos) actions
+  createSale: (payload: {
+    fecha: string;
+    cliente: string;
+    telefono: string;
+    items: Array<{
+      productId: string;
+      boxId: string;
+      codigo: string;
+      nombre: string;
+      cantidad: number;
+      precioLista: number;
+      precioAcordado?: number;
+    }>;
+    totalVenta: number;
+    entregado: boolean;
+    abonoInicial?: { montoBs: number; metodo: PaymentMethod; nota: string };
+    notas: string;
+  }) => Sale;
+  updateSale: (
+    saleId: string,
+    payload: {
+      fecha: string;
+      cliente: string;
+      telefono: string;
+      items: Array<{
+        productId: string;
+        boxId: string;
+        codigo: string;
+        nombre: string;
+        cantidad: number;
+        precioLista: number;
+      }>;
+      totalVenta: number;
+      entregado: boolean;
+      abonos: PaymentRecord[];
+      notas: string;
+    }
+  ) => void;
+  addPaymentToSale: (
+    saleId: string,
+    payment: Omit<PaymentRecord, 'id'>
+  ) => void;
+  deletePaymentFromSale: (saleId: string, paymentId: string) => void;
+  toggleSaleDelivered: (saleId: string, entregado: boolean) => void;
+  deleteSale: (saleId: string) => void;
+
+  // Excel & PDF export
+  importExcelFile: (
+    file: File,
+    opts?: { overrideBoxCode?: string; overrideCostoBs?: number; replaceExistingBox?: boolean }
+  ) => Promise<ExcelImportResult>;
+  loadWorkspaceSamples: (forceReload?: boolean) => Promise<void>;
+  exportExcel: (boxId?: string | 'ALL') => void;
+  exportPdf: (opts?: {
+    boxId?: string | 'ALL';
+    reportType?: PdfReportType;
+    mode?: 'download' | 'print';
+    includePhotos?: boolean;
+  }) => Promise<void>;
+  isExportingPdf: boolean;
+
+  // Live Google Drive & Sheets integration
+  googleSession: GoogleSession | null;
+  isGoogleBusy: boolean;
+  driveExportables: DriveFileItem[];
+  photoSyncProgress: { done: number; total: number } | null;
+  connectGoogleDrive: (clientIdOverride?: string) => Promise<void>;
+  disconnectGoogleDrive: () => void;
+  refreshDriveExportables: () => Promise<void>;
+  uploadExcelToDrive: (boxId?: string | 'ALL') => Promise<void>;
+  uploadPdfToDrive: (opts?: {
+    boxId?: string | 'ALL';
+    reportType?: PdfReportType;
+    includePhotos?: boolean;
+  }) => Promise<void>;
+  downloadExportableFromDrive: (file: DriveFileItem) => Promise<void>;
+  syncAllPhotosToDrive: () => Promise<void>;
+  saveBackupToDrive: () => Promise<void>;
+  restoreBackupFromDrive: () => Promise<void>;
+  syncGoogleSheets: () => Promise<void>;
+
+  // Cloud config & backup
+  updateCloudConfig: (patch: Partial<CloudSyncConfig>) => void;
+  exportJsonBackup: () => void;
+  importJsonBackup: (jsonText: string) => void;
+  resetAllLocalData: () => Promise<void>;
+  clearAuditLogs: () => void;
+}
+
+const InventoryContext = createContext<InventoryContextValue | null>(null);
+
+const dataRepo = new LocalStorageDataRepository();
+const photoStorage = new IndexedDbPhotoStorage();
+
+export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [state, setState] = useState<AppState>(EMPTY_APP_STATE);
+  const [photos, setPhotos] = useState<Map<string, StoredPhotoRecord>>(new Map());
+  const [selectedBoxId, setSelectedBoxId] = useState<string | 'ALL'>('ALL');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
+  const [isBooting, setIsBooting] = useState(true);
+  const [isImporting, setIsImporting] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [googleSession, setGoogleSession] = useState<GoogleSession | null>(null);
+  const [isGoogleBusy, setIsGoogleBusy] = useState(false);
+  const [driveExportables, setDriveExportables] = useState<DriveFileItem[]>([]);
+  const [photoSyncProgress, setPhotoSyncProgress] = useState<{ done: number; total: number } | null>(
+    null
+  );
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const hydratedRef = useRef(false);
+
+  const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
+    const id = createId('toast');
+    setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 5200);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const mergeImportResultIntoState = useCallback(
+    (
+      prev: AppState,
+      result: ExcelImportResult,
+      replaceExistingBox: boolean
+    ): AppState => {
+      const existingBox = prev.boxes.find(
+        (b) => b.codigo.toUpperCase() === result.box.codigo.toUpperCase() || b.id === result.box.id
+      );
+
+      const mergedBox: Box = existingBox
+        ? {
+            ...existingBox,
+            ...result.box,
+            id: existingBox.id,
+            estadoLote: 'Activa',
+          }
+        : result.box;
+
+      const normalizedProducts = result.products.map((p) => ({
+        ...p,
+        boxId: mergedBox.id,
+      }));
+
+      const nextBoxes = existingBox
+        ? prev.boxes.map((b) => (b.id === existingBox.id ? mergedBox : b))
+        : [...prev.boxes, mergedBox];
+
+      const keptProducts = replaceExistingBox
+        ? prev.products.filter((p) => p.boxId !== mergedBox.id)
+        : prev.products.filter(
+            (p) =>
+              !(
+                p.boxId === mergedBox.id &&
+                normalizedProducts.some((np) => np.codigo.toUpperCase() === p.codigo.toUpperCase())
+              )
+          );
+
+      const synced = syncProductsAndSales(
+        [...keptProducts, ...normalizedProducts],
+        prev.sales
+      );
+
+      return {
+        ...prev,
+        boxes: nextBoxes,
+        products: synced.products,
+        sales: synced.sales,
+        auditLogs: [...result.auditEntries, ...synced.fixes, ...prev.auditLogs].slice(0, 60),
+      };
+    },
+    []
+  );
+
+  const loadWorkspaceSamples = useCallback(
+    async (forceReload = false) => {
+      setIsImporting(true);
+      try {
+        let workingState: AppState | null = null;
+        const importedSummaries: string[] = [];
+
+        for (const sample of WORKSPACE_SAMPLE_FILES) {
+          const res = await fetch(sample.url);
+          if (!res.ok) continue;
+          const buffer = await res.arrayBuffer();
+          const result = await importExcelWorkbook(buffer, sample.fileName, {
+            photoStorage,
+            overrideBoxCode: sample.boxCode,
+            overrideCostoBs: sample.costoBs,
+            maxImageDimensionPx: 720,
+            imageQuality: 0.76,
+          });
+          importedSummaries.push(`${result.box.codigo}: ${result.products.length} ítems`);
+
+          setState((prev) => {
+            const base = forceReload && !workingState ? { ...EMPTY_APP_STATE, boxes: INITIAL_BOXES } : prev;
+            const next = mergeImportResultIntoState(base, result, true);
+            workingState = { ...next, seededSamplesLoaded: true };
+            return workingState;
+          });
+        }
+
+        const loadedPhotos = await photoStorage.getAllPhotos();
+        setPhotos(loadedPhotos);
+
+        if (importedSummaries.length > 0) {
+          pushToast({
+            type: 'success',
+            title: 'Archivos Excel reales cargados correctamente',
+            detail: `${importedSummaries.join(' • ')} (${loadedPhotos.size} fotos comprimidas)`,
+          });
+        }
+      } catch (err) {
+        console.error('Error cargando Excel reales:', err);
+        pushToast({
+          type: 'error',
+          title: 'Error al cargar los archivos Excel de referencia',
+          detail: err instanceof Error ? err.message : 'Intenta cargarlos manualmente desde Importar/Exportar.',
+        });
+      } finally {
+        setIsImporting(false);
+      }
+    },
+    [mergeImportResultIntoState, pushToast]
+  );
+
+  // Initial hydration from localStorage + IndexedDB, then auto-load workspace Excel files on first boot
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const [savedState, savedPhotos] = await Promise.all([
+          dataRepo.loadState(),
+          photoStorage.getAllPhotos(),
+        ]);
+
+        if (!active) return;
+        setPhotos(savedPhotos);
+
+        if (savedState && savedState.products.length > 0) {
+          const synced = syncProductsAndSales(savedState.products, savedState.sales ?? []);
+          setState({
+            ...EMPTY_APP_STATE,
+            ...savedState,
+            cloudConfig: { ...DEFAULT_CLOUD_CONFIG, ...(savedState.cloudConfig ?? {}) },
+            products: synced.products,
+            sales: synced.sales,
+            auditLogs: [...synced.fixes, ...(savedState.auditLogs ?? [])].slice(0, 60),
+          });
+          hydratedRef.current = true;
+          setIsBooting(false);
+        } else {
+          // First run: hydrate default boxes and auto-import both real Excel files from /samples/
+          hydratedRef.current = true;
+          setState(EMPTY_APP_STATE);
+          await loadWorkspaceSamples(false);
+          if (active) setIsBooting(false);
+        }
+      } catch (err) {
+        console.error('Error inicializando app:', err);
+        hydratedRef.current = true;
+        if (active) setIsBooting(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [loadWorkspaceSamples]);
+
+  // Persist tabular state to localStorage whenever state changes after hydration
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    dataRepo.saveState(state).catch((err) => {
+      console.error('No se pudo guardar estado local:', err);
+    });
+  }, [state]);
+
+  const saveBox = useCallback(
+    (box: Box) => {
+      setState((prev) => {
+        const exists = prev.boxes.some((b) => b.id === box.id);
+        const nextBoxes = exists
+          ? prev.boxes.map((b) => (b.id === box.id ? box : b))
+          : [...prev.boxes, box];
+        return { ...prev, boxes: nextBoxes };
+      });
+      pushToast({
+        type: 'success',
+        title: `Lote ${box.codigo} guardado`,
+        detail: `Costo base: ${formatBsCompact(box.costoPagadoBs)}`,
+      });
+    },
+    [pushToast]
+  );
+
+  const deleteBox = useCallback(
+    (boxId: string) => {
+      setState((prev) => {
+        const target = prev.boxes.find((b) => b.id === boxId);
+        const removedProductIds = new Set(
+          prev.products.filter((p) => p.boxId === boxId).map((p) => p.id)
+        );
+        const nextSales = prev.sales
+          .map((s) => ({
+            ...s,
+            items: s.items.filter((i) => !removedProductIds.has(i.productId)),
+          }))
+          .filter((s) => s.items.length > 0)
+          .map(recalculateSale);
+
+        if (target) {
+          pushToast({
+            type: 'info',
+            title: `Caja ${target.codigo} eliminada`,
+          });
+        }
+        return {
+          ...prev,
+          boxes: prev.boxes.filter((b) => b.id !== boxId),
+          products: prev.products.filter((p) => p.boxId !== boxId),
+          sales: nextSales,
+        };
+      });
+      setSelectedBoxId((curr) => (curr === boxId ? 'ALL' : curr));
+    },
+    [pushToast]
+  );
+
+  const saveProduct = useCallback(
+    (rawProduct: Product) => {
+      setState((prev) => {
+        const linkedSale = rawProduct.ventaId
+          ? prev.sales.find((s) => s.id === rawProduct.ventaId)
+          : undefined;
+        const { product, autoFixedReason } = enforceProductBusinessRules(rawProduct, linkedSale);
+
+        const exists = prev.products.some((p) => p.id === product.id);
+        const nextProducts = exists
+          ? prev.products.map((p) => (p.id === product.id ? product : p))
+          : [product, ...prev.products];
+
+        const nextAuditLogs: AuditEntry[] = autoFixedReason
+          ? [
+              {
+                id: createId('aud'),
+                timestamp: new Date().toISOString(),
+                tipo: 'correccion_estado' as const,
+                mensaje: autoFixedReason,
+              },
+              ...prev.auditLogs,
+            ].slice(0, 60)
+          : prev.auditLogs;
+
+        if (autoFixedReason) {
+          pushToast({
+            type: 'warning',
+            title: 'Estado corregido automáticamente',
+            detail: autoFixedReason,
+          });
+        }
+
+        return {
+          ...prev,
+          products: nextProducts,
+          auditLogs: nextAuditLogs,
+        };
+      });
+    },
+    [pushToast]
+  );
+
+  const deleteProduct = useCallback(
+    (productId: string) => {
+      setState((prev) => {
+        const prod = prev.products.find((p) => p.id === productId);
+        if (prod?.ventaId) {
+          pushToast({
+            type: 'warning',
+            title: 'Ítem vinculado a una venta',
+            detail: `Primero elimina o edita la venta ${prod.ventaId} para quitar este ítem.`,
+          });
+          return prev;
+        }
+        return {
+          ...prev,
+          products: prev.products.filter((p) => p.id !== productId),
+        };
+      });
+    },
+    [pushToast]
+  );
+
+  const uploadProductPhoto = useCallback(
+    async (boxCode: string, productCode: string, file: File) => {
+      const stats = await compressImageBlob(file, {
+        maxDimension: state.cloudConfig.maxImageDimensionPx || 800,
+        quality: state.cloudConfig.imageQuality || 0.78,
+      });
+      const key = buildCanonicalPhotoKey(boxCode, productCode);
+      const record: StoredPhotoRecord = {
+        key,
+        boxCode,
+        productCode,
+        fileName: `${productCode}.webp`,
+        dataUrl: stats.dataUrl,
+        sizeBytes: stats.compressedSizeBytes,
+        width: stats.width,
+        height: stats.height,
+        updatedAt: new Date().toISOString(),
+      };
+      await photoStorage.savePhoto(record);
+      setPhotos((prev) => {
+        const next = new Map(prev);
+        next.set(key, record);
+        return next;
+      });
+      pushToast({
+        type: 'success',
+        title: `Foto optimizada (${stats.savingsPercent}% menos peso)`,
+        detail: `Guardada como ${key}.webp (${Math.round(stats.compressedSizeBytes / 1024)} KB)`,
+      });
+      return { record, stats };
+    },
+    [pushToast, state.cloudConfig.imageQuality, state.cloudConfig.maxImageDimensionPx]
+  );
+
+  const removeProductPhoto = useCallback(async (productId: string) => {
+    setState((prev) => {
+      const target = prev.products.find((p) => p.id === productId);
+      if (target?.fotoKey) {
+        photoStorage.deletePhoto(target.fotoKey).catch(() => {});
+        setPhotos((pMap) => {
+          const next = new Map(pMap);
+          next.delete(target.fotoKey!);
+          return next;
+        });
+      }
+      return {
+        ...prev,
+        products: prev.products.map((p) =>
+          p.id === productId ? { ...p, fotoKey: undefined, fotoNombre: undefined } : p
+        ),
+      };
+    });
+  }, []);
+
+  const createSale = useCallback(
+    (payload: {
+      fecha: string;
+      cliente: string;
+      telefono: string;
+      items: Array<{
+        productId: string;
+        boxId: string;
+        codigo: string;
+        nombre: string;
+        cantidad: number;
+        precioLista: number;
+        precioAcordado?: number;
+      }>;
+      totalVenta: number;
+      entregado: boolean;
+      abonoInicial?: { montoBs: number; metodo: PaymentMethod; nota: string };
+      notas: string;
+    }): Sale => {
+      const hasCustomAllocated = payload.items.every((i) => typeof i.precioAcordado === 'number');
+      const allocatedItems: SaleItem[] = hasCustomAllocated
+        ? payload.items.map((i) => ({
+            ...i,
+            precioAcordado: round2(i.precioAcordado ?? i.precioLista),
+          }))
+        : allocateComboPrices(payload.items, payload.totalVenta);
+
+      const abonos: PaymentRecord[] =
+        payload.abonoInicial && payload.abonoInicial.montoBs > 0
+          ? [
+              {
+                id: createId('abn'),
+                fecha: payload.fecha,
+                montoBs: round2(payload.abonoInicial.montoBs),
+                metodo: payload.abonoInicial.metodo,
+                nota: payload.abonoInicial.nota || 'Abono inicial',
+              },
+            ]
+          : [];
+
+      const saleNum = String(state.sales.length + 1).padStart(4, '0');
+      const newSale = recalculateSale({
+        id: `VTA-${saleNum}`,
+        fecha: payload.fecha,
+        cliente: payload.cliente.trim() || 'Cliente sin nombre',
+        telefono: payload.telefono.trim(),
+        items: allocatedItems,
+        totalVenta: round2(payload.totalVenta),
+        totalPagado: 0,
+        saldoPendiente: round2(payload.totalVenta),
+        entregado: payload.entregado,
+        estadoPago: 'Sin Abonos',
+        abonos,
+        notas: payload.notas.trim(),
+      });
+
+      setState((prev) => {
+        const synced = syncProductsAndSales(prev.products, [newSale, ...prev.sales]);
+        return {
+          ...prev,
+          products: synced.products,
+          sales: synced.sales,
+        };
+      });
+
+      pushToast({
+        type: 'success',
+        title: `Venta ${newSale.id} registrada (${allocatedItems.length} ítem${allocatedItems.length > 1 ? 's' : ''})`,
+        detail: `Total: ${formatBsCompact(newSale.totalVenta)} • Pagado: ${formatBsCompact(newSale.totalPagado)} • Saldo: ${formatBsCompact(newSale.saldoPendiente)}`,
+      });
+
+      return newSale;
+    },
+    [pushToast, state.sales.length]
+  );
+
+  const updateSale = useCallback(
+    (
+      saleId: string,
+      payload: {
+        fecha: string;
+        cliente: string;
+        telefono: string;
+        items: Array<{
+          productId: string;
+          boxId: string;
+          codigo: string;
+          nombre: string;
+          cantidad: number;
+          precioLista: number;
+        }>;
+        totalVenta: number;
+        entregado: boolean;
+        abonos: PaymentRecord[];
+        notas: string;
+      }
+    ) => {
+      setState((prev) => {
+        const existingSale = prev.sales.find((s) => s.id === saleId);
+        if (!existingSale) return prev;
+
+        const allocatedItems = allocateComboPrices(payload.items, payload.totalVenta);
+        const sanitizedAbonos = payload.abonos
+          .filter((a) => Number(a.montoBs) > 0)
+          .map((a) => ({
+            ...a,
+            montoBs: round2(Number(a.montoBs)),
+          }));
+
+        const updatedSale = recalculateSale({
+          ...existingSale,
+          fecha: payload.fecha,
+          cliente: payload.cliente.trim() || 'Cliente sin nombre',
+          telefono: payload.telefono.trim(),
+          items: allocatedItems,
+          totalVenta: round2(payload.totalVenta),
+          entregado: payload.entregado,
+          abonos: sanitizedAbonos,
+          notas: payload.notas.trim(),
+        });
+
+        const newItemIds = new Set(allocatedItems.map((i) => i.productId));
+        const removedItemIds = new Set(
+          existingSale.items
+            .map((i) => i.productId)
+            .filter((pid) => !newItemIds.has(pid))
+        );
+
+        const releasedProducts = prev.products.map((p) =>
+          removedItemIds.has(p.id)
+            ? { ...p, ventaId: null, estado: 'Disponible' as const, precioVendidoReal: 0 }
+            : p
+        );
+
+        const nextSales = prev.sales.map((s) => (s.id === saleId ? updatedSale : s));
+        const synced = syncProductsAndSales(releasedProducts, nextSales);
+
+        pushToast({
+          type: 'success',
+          title: `Venta ${saleId} actualizada`,
+          detail: `Total: ${formatBsCompact(updatedSale.totalVenta)} • Pagado: ${formatBsCompact(updatedSale.totalPagado)} • Saldo: ${formatBsCompact(updatedSale.saldoPendiente)}`,
+        });
+
+        return {
+          ...prev,
+          products: synced.products,
+          sales: synced.sales,
+        };
+      });
+    },
+    [pushToast]
+  );
+
+  const addPaymentToSale = useCallback(
+    (saleId: string, payment: Omit<PaymentRecord, 'id'>) => {
+      setState((prev) => {
+        const nextSales = prev.sales.map((s) => {
+          if (s.id !== saleId) return s;
+          const record: PaymentRecord = {
+            ...payment,
+            id: createId('abn'),
+            montoBs: round2(Math.max(0, payment.montoBs)),
+          };
+          return recalculateSale({
+            ...s,
+            abonos: [...s.abonos, record],
+          });
+        });
+
+        const synced = syncProductsAndSales(prev.products, nextSales);
+        const updatedSale = synced.sales.find((s) => s.id === saleId);
+        if (updatedSale) {
+          pushToast({
+            type: 'success',
+            title: `Abono registrado en ${saleId} (${formatBsCompact(payment.montoBs)})`,
+            detail:
+              updatedSale.estadoPago === 'Pagado 100%'
+                ? '¡Venta liquidada al 100%! Todos los productos pasaron a "Vendido (100% pagado)".'
+                : `Nuevo saldo pendiente: ${formatBsCompact(updatedSale.saldoPendiente)}`,
+          });
+        }
+        return {
+          ...prev,
+          products: synced.products,
+          sales: synced.sales,
+        };
+      });
+    },
+    [pushToast]
+  );
+
+  const deletePaymentFromSale = useCallback(
+    (saleId: string, paymentId: string) => {
+      setState((prev) => {
+        const nextSales = prev.sales.map((s) => {
+          if (s.id !== saleId) return s;
+          return recalculateSale({
+            ...s,
+            abonos: s.abonos.filter((a) => a.id !== paymentId),
+          });
+        });
+        const synced = syncProductsAndSales(prev.products, nextSales);
+        return {
+          ...prev,
+          products: synced.products,
+          sales: synced.sales,
+        };
+      });
+      pushToast({
+        type: 'info',
+        title: 'Abono eliminado y estados recalculados',
+      });
+    },
+    [pushToast]
+  );
+
+  const toggleSaleDelivered = useCallback(
+    (saleId: string, entregado: boolean) => {
+      setState((prev) => {
+        const nextSales = prev.sales.map((s) => (s.id === saleId ? { ...s, entregado } : s));
+        const synced = syncProductsAndSales(prev.products, nextSales);
+        return {
+          ...prev,
+          products: synced.products,
+          sales: synced.sales,
+        };
+      });
+      pushToast({
+        type: 'info',
+        title: entregado
+          ? 'Venta marcada como Entregada (estados actualizados)'
+          : 'Venta marcada como No Entregada / Reservada',
+      });
+    },
+    [pushToast]
+  );
+
+  const deleteSale = useCallback(
+    (saleId: string) => {
+      setState((prev) => {
+        const sale = prev.sales.find((s) => s.id === saleId);
+        const affectedProductIds = new Set(sale?.items.map((i) => i.productId) ?? []);
+        const releasedProducts = prev.products.map((p) =>
+          affectedProductIds.has(p.id)
+            ? { ...p, ventaId: null, estado: 'Disponible' as const, precioVendidoReal: 0 }
+            : p
+        );
+        const nextSales = prev.sales.filter((s) => s.id !== saleId);
+        const synced = syncProductsAndSales(releasedProducts, nextSales);
+        return {
+          ...prev,
+          products: synced.products,
+          sales: synced.sales,
+        };
+      });
+      pushToast({
+        type: 'info',
+        title: `Venta ${saleId} eliminada`,
+        detail: 'Los productos incluidos volvieron al estado "Disponible".',
+      });
+    },
+    [pushToast]
+  );
+
+  const importExcelFile = useCallback(
+    async (
+      file: File,
+      opts?: { overrideBoxCode?: string; overrideCostoBs?: number; replaceExistingBox?: boolean }
+    ) => {
+      setIsImporting(true);
+      try {
+        const buffer = await file.arrayBuffer();
+        const result = await importExcelWorkbook(buffer, file.name, {
+          photoStorage,
+          overrideBoxCode: opts?.overrideBoxCode,
+          overrideCostoBs: opts?.overrideCostoBs,
+          maxImageDimensionPx: state.cloudConfig.maxImageDimensionPx,
+          imageQuality: state.cloudConfig.imageQuality,
+        });
+
+        setState((prev) =>
+          mergeImportResultIntoState(prev, result, opts?.replaceExistingBox ?? true)
+        );
+        const loadedPhotos = await photoStorage.getAllPhotos();
+        setPhotos(loadedPhotos);
+
+        pushToast({
+          type: 'success',
+          title: `Importación completada: ${result.box.codigo}`,
+          detail: `${result.products.length} ítems • ${result.photosExtracted} fotos comprimidas • ${result.auditEntries.length} registros de auditoría`,
+        });
+        return result;
+      } finally {
+        setIsImporting(false);
+      }
+    },
+    [mergeImportResultIntoState, pushToast, state.cloudConfig.imageQuality, state.cloudConfig.maxImageDimensionPx]
+  );
+
+  const exportExcel = useCallback(
+    (boxId?: string | 'ALL') => {
+      exportInventoryToExcel({
+        boxes: state.boxes,
+        products: state.products,
+        sales: state.sales,
+        selectedBoxId: boxId ?? selectedBoxId,
+      });
+      pushToast({
+        type: 'success',
+        title: 'Archivo Excel (.xlsx) exportado',
+        detail: 'Incluye las 13 columnas base obligatorias, Resumen corregido, Ventas_y_Abonos y Comparativo.',
+      });
+    },
+    [pushToast, selectedBoxId, state.boxes, state.products, state.sales]
+  );
+
+  const exportPdf = useCallback(
+    async (opts?: {
+      boxId?: string | 'ALL';
+      reportType?: PdfReportType;
+      mode?: 'download' | 'print';
+      includePhotos?: boolean;
+    }) => {
+      setIsExportingPdf(true);
+      try {
+        const { blob, fileName } = await generateInventoryPdfBlob({
+          boxes: state.boxes,
+          products: state.products,
+          sales: state.sales,
+          photos,
+          selectedBoxId: opts?.boxId ?? selectedBoxId,
+          reportType: opts?.reportType ?? 'completo',
+          includePhotos: opts?.includePhotos ?? true,
+        });
+
+        if (opts?.mode === 'print') {
+          openPdfForPrint(blob);
+          pushToast({
+            type: 'success',
+            title: 'PDF Carta Vertical listo para imprimir',
+            detail: fileName,
+          });
+        } else {
+          downloadBlobLocally(blob, fileName);
+          pushToast({
+            type: 'success',
+            title: 'PDF Tamaño Carta Vertical descargado',
+            detail: fileName,
+          });
+        }
+      } catch (err) {
+        pushToast({
+          type: 'error',
+          title: 'Error generando el PDF',
+          detail: err instanceof Error ? err.message : 'Intenta nuevamente.',
+        });
+      } finally {
+        setIsExportingPdf(false);
+      }
+    },
+    [photos, pushToast, selectedBoxId, state.boxes, state.products, state.sales]
+  );
+
+  const ensureActiveGoogleSession = useCallback((): GoogleSession | null => {
+    if (!googleSession) {
+      pushToast({
+        type: 'warning',
+        title: 'Conecta primero tu cuenta de Google Drive',
+        detail: 'Abre la pestaña "Google Drive / Sync" para iniciar sesión con tu cuenta.',
+      });
+      setActiveTab('cloud');
+      return null;
+    }
+    if (Date.now() > googleSession.expiresAt) {
+      setGoogleSession(null);
+      pushToast({
+        type: 'warning',
+        title: 'Tu sesión de Google expiró',
+        detail: 'Vuelve a presionar "Conectar con mi cuenta de Google".',
+      });
+      setActiveTab('cloud');
+      return null;
+    }
+    return googleSession;
+  }, [googleSession, pushToast]);
+
+  const refreshDriveExportables = useCallback(async () => {
+    const session = ensureActiveGoogleSession();
+    if (!session?.exportablesFolderId) return;
+    setIsGoogleBusy(true);
+    try {
+      const files = await listDriveFolderFiles(session.accessToken, session.exportablesFolderId);
+      setDriveExportables(files);
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'No se pudo listar Google Drive',
+        detail: err instanceof Error ? err.message : 'Revisa los permisos de Drive.',
+      });
+    } finally {
+      setIsGoogleBusy(false);
+    }
+  }, [ensureActiveGoogleSession, pushToast]);
+
+  const connectGoogleDrive = useCallback(
+    async (clientIdOverride?: string) => {
+      const clientId = (clientIdOverride ?? state.cloudConfig.googleClientId).trim();
+      setIsGoogleBusy(true);
+      try {
+        const session = await signInWithGoogle(
+          clientId,
+          state.cloudConfig.driveRootFolderName || 'Inventario_Amazon_Cochabamba',
+          state.cloudConfig.driveFolderId || undefined
+        );
+        setGoogleSession(session);
+        setState((prev) => ({
+          ...prev,
+          cloudConfig: {
+            ...prev.cloudConfig,
+            provider: 'google_workspace',
+            googleClientId: clientId,
+            driveFolderId: session.rootFolderId ?? prev.cloudConfig.driveFolderId,
+          },
+        }));
+
+        if (session.exportablesFolderId) {
+          const files = await listDriveFolderFiles(session.accessToken, session.exportablesFolderId);
+          setDriveExportables(files);
+        }
+
+        pushToast({
+          type: 'success',
+          title: `Conectado a Google Drive (${session.user.email})`,
+          detail: 'Carpetas Exportables/, Fotos/ y Respaldos/ listas en tu Drive.',
+        });
+      } catch (err) {
+        pushToast({
+          type: 'error',
+          title: 'No se pudo conectar con Google Drive',
+          detail: err instanceof Error ? err.message : 'Verifica tu Client ID y orígenes autorizados.',
+        });
+      } finally {
+        setIsGoogleBusy(false);
+      }
+    },
+    [pushToast, state.cloudConfig.driveFolderId, state.cloudConfig.driveRootFolderName, state.cloudConfig.googleClientId]
+  );
+
+  const disconnectGoogleDrive = useCallback(() => {
+    if (googleSession) {
+      revokeGoogleSession(googleSession.accessToken);
+    }
+    setGoogleSession(null);
+    setDriveExportables([]);
+    setState((prev) => ({
+      ...prev,
+      cloudConfig: { ...prev.cloudConfig, provider: 'local' },
+    }));
+    pushToast({ type: 'info', title: 'Sesión de Google Drive desconectada' });
+  }, [googleSession, pushToast]);
+
+  const uploadExcelToDrive = useCallback(
+    async (boxId?: string | 'ALL') => {
+      const session = ensureActiveGoogleSession();
+      if (!session?.exportablesFolderId) return;
+      setIsGoogleBusy(true);
+      try {
+        const { blob, fileName } = buildInventoryExcelBlob({
+          boxes: state.boxes,
+          products: state.products,
+          sales: state.sales,
+          selectedBoxId: boxId ?? selectedBoxId,
+        });
+        await uploadBlobToDrive(session.accessToken, {
+          blob,
+          fileName,
+          mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          folderId: session.exportablesFolderId,
+          overwriteExisting: true,
+        });
+        const files = await listDriveFolderFiles(session.accessToken, session.exportablesFolderId);
+        setDriveExportables(files);
+        setState((prev) => ({
+          ...prev,
+          cloudConfig: { ...prev.cloudConfig, lastCloudSyncAt: new Date().toISOString() },
+        }));
+        pushToast({
+          type: 'success',
+          title: 'Excel guardado en Google Drive',
+          detail: `Exportables/${fileName}`,
+        });
+      } catch (err) {
+        pushToast({
+          type: 'error',
+          title: 'Error subiendo Excel a Google Drive',
+          detail: err instanceof Error ? err.message : 'Intenta nuevamente.',
+        });
+      } finally {
+        setIsGoogleBusy(false);
+      }
+    },
+    [ensureActiveGoogleSession, pushToast, selectedBoxId, state.boxes, state.products, state.sales]
+  );
+
+  const uploadPdfToDrive = useCallback(
+    async (opts?: {
+      boxId?: string | 'ALL';
+      reportType?: PdfReportType;
+      includePhotos?: boolean;
+    }) => {
+      const session = ensureActiveGoogleSession();
+      if (!session?.exportablesFolderId) return;
+      setIsGoogleBusy(true);
+      try {
+        const { blob, fileName } = await generateInventoryPdfBlob({
+          boxes: state.boxes,
+          products: state.products,
+          sales: state.sales,
+          photos,
+          selectedBoxId: opts?.boxId ?? selectedBoxId,
+          reportType: opts?.reportType ?? 'completo',
+          includePhotos: opts?.includePhotos ?? true,
+        });
+        await uploadBlobToDrive(session.accessToken, {
+          blob,
+          fileName,
+          mimeType: 'application/pdf',
+          folderId: session.exportablesFolderId,
+          overwriteExisting: true,
+        });
+        const files = await listDriveFolderFiles(session.accessToken, session.exportablesFolderId);
+        setDriveExportables(files);
+        setState((prev) => ({
+          ...prev,
+          cloudConfig: { ...prev.cloudConfig, lastCloudSyncAt: new Date().toISOString() },
+        }));
+        pushToast({
+          type: 'success',
+          title: 'PDF Carta Vertical guardado en Google Drive',
+          detail: `Exportables/${fileName}`,
+        });
+      } catch (err) {
+        pushToast({
+          type: 'error',
+          title: 'Error subiendo PDF a Google Drive',
+          detail: err instanceof Error ? err.message : 'Intenta nuevamente.',
+        });
+      } finally {
+        setIsGoogleBusy(false);
+      }
+    },
+    [ensureActiveGoogleSession, photos, pushToast, selectedBoxId, state.boxes, state.products, state.sales]
+  );
+
+  const downloadExportableFromDrive = useCallback(
+    async (file: DriveFileItem) => {
+      const session = ensureActiveGoogleSession();
+      if (!session) return;
+      setIsGoogleBusy(true);
+      try {
+        const blob = await downloadDriveFileBlob(session.accessToken, file.id);
+        downloadBlobLocally(blob, file.name);
+        pushToast({
+          type: 'success',
+          title: 'Archivo descargado desde Google Drive',
+          detail: file.name,
+        });
+      } catch (err) {
+        pushToast({
+          type: 'error',
+          title: 'No se pudo descargar desde Drive',
+          detail: err instanceof Error ? err.message : 'Intenta abrirlo directamente en Drive.',
+        });
+      } finally {
+        setIsGoogleBusy(false);
+      }
+    },
+    [ensureActiveGoogleSession, pushToast]
+  );
+
+  const syncAllPhotosToDrive = useCallback(async () => {
+    const session = ensureActiveGoogleSession();
+    if (!session?.fotosFolderId) return;
+    if (photos.size === 0) {
+      pushToast({ type: 'info', title: 'No hay fotos locales para sincronizar' });
+      return;
+    }
+    setIsGoogleBusy(true);
+    setPhotoSyncProgress({ done: 0, total: photos.size });
+    try {
+      const { uploaded } = await syncPhotosToGoogleDrive(
+        session.accessToken,
+        session.fotosFolderId,
+        photos,
+        (done, total) => setPhotoSyncProgress({ done, total })
+      );
+      setState((prev) => ({
+        ...prev,
+        cloudConfig: { ...prev.cloudConfig, lastCloudSyncAt: new Date().toISOString() },
+      }));
+      pushToast({
+        type: 'success',
+        title: `${uploaded} fotos sincronizadas en Google Drive`,
+        detail: 'Guardadas por carpeta de caja y código de producto.',
+      });
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Error sincronizando fotos a Drive',
+        detail: err instanceof Error ? err.message : 'Intenta nuevamente.',
+      });
+    } finally {
+      setIsGoogleBusy(false);
+      setPhotoSyncProgress(null);
+    }
+  }, [ensureActiveGoogleSession, photos, pushToast]);
+
+  const saveBackupToDrive = useCallback(async () => {
+    const session = ensureActiveGoogleSession();
+    if (!session?.respaldosFolderId) return;
+    setIsGoogleBusy(true);
+    try {
+      await saveAppStateToDrive(session.accessToken, session.respaldosFolderId, state);
+      setState((prev) => ({
+        ...prev,
+        cloudConfig: { ...prev.cloudConfig, lastCloudSyncAt: new Date().toISOString() },
+      }));
+      pushToast({
+        type: 'success',
+        title: 'Respaldo guardado en Google Drive',
+        detail: 'Ya puedes cargarlo desde tu celular o PC en Respaldos/cajas_amazon_cbb_sync.json',
+      });
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'No se pudo guardar respaldo en Drive',
+        detail: err instanceof Error ? err.message : 'Intenta nuevamente.',
+      });
+    } finally {
+      setIsGoogleBusy(false);
+    }
+  }, [ensureActiveGoogleSession, pushToast, state]);
+
+  const restoreBackupFromDrive = useCallback(async () => {
+    const session = ensureActiveGoogleSession();
+    if (!session?.respaldosFolderId) return;
+    setIsGoogleBusy(true);
+    try {
+      const jsonText = await loadAppStateFromDrive(session.accessToken, session.respaldosFolderId);
+      if (!jsonText) {
+        pushToast({
+          type: 'warning',
+          title: 'Aún no existe un respaldo en tu Google Drive',
+          detail: 'Guarda primero un respaldo desde tu PC o celular.',
+        });
+        return;
+      }
+      const parsed = JSON.parse(jsonText) as AppState;
+      const synced = syncProductsAndSales(parsed.products ?? [], parsed.sales ?? []);
+      setState((prev) => ({
+        ...EMPTY_APP_STATE,
+        ...parsed,
+        cloudConfig: {
+          ...prev.cloudConfig,
+          lastCloudSyncAt: new Date().toISOString(),
+        },
+        products: synced.products,
+        sales: synced.sales,
+      }));
+      pushToast({
+        type: 'success',
+        title: 'Datos restaurados desde Google Drive',
+        detail: `${parsed.boxes?.length ?? 0} cajas • ${synced.products.length} productos • ${synced.sales.length} ventas`,
+      });
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'No se pudo cargar respaldo desde Drive',
+        detail: err instanceof Error ? err.message : 'Intenta nuevamente.',
+      });
+    } finally {
+      setIsGoogleBusy(false);
+    }
+  }, [ensureActiveGoogleSession, pushToast]);
+
+  const syncGoogleSheets = useCallback(async () => {
+    const session = ensureActiveGoogleSession();
+    if (!session) return;
+    setIsGoogleBusy(true);
+    try {
+      const result = await syncTablesToGoogleSheets(
+        session.accessToken,
+        state.cloudConfig.spreadsheetId,
+        {
+          boxes: state.boxes,
+          products: state.products,
+          sales: state.sales,
+        }
+      );
+      setState((prev) => ({
+        ...prev,
+        cloudConfig: {
+          ...prev.cloudConfig,
+          spreadsheetId: result.spreadsheetId,
+          lastCloudSyncAt: new Date().toISOString(),
+        },
+      }));
+      pushToast({
+        type: 'success',
+        title: 'Tablas sincronizadas en Google Sheets',
+        detail: `${result.rowsWritten} filas escritas en Cajas, Productos, Ventas_y_Abonos e Historial_Abonos.`,
+      });
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Error sincronizando Google Sheets',
+        detail: err instanceof Error ? err.message : 'Verifica que Google Sheets API esté habilitada.',
+      });
+    } finally {
+      setIsGoogleBusy(false);
+    }
+  }, [ensureActiveGoogleSession, pushToast, state.boxes, state.cloudConfig.spreadsheetId, state.products, state.sales]);
+
+  const updateCloudConfig = useCallback(
+    (patch: Partial<CloudSyncConfig>) => {
+      setState((prev) => ({
+        ...prev,
+        cloudConfig: { ...prev.cloudConfig, ...patch },
+      }));
+      pushToast({
+        type: 'success',
+        title: 'Configuración guardada localmente',
+      });
+    },
+    [pushToast]
+  );
+
+  const exportJsonBackup = useCallback(() => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `respaldo_cajas_amazon_cbb_${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    pushToast({ type: 'success', title: 'Respaldo JSON descargado' });
+  }, [pushToast, state]);
+
+  const importJsonBackup = useCallback(
+    (jsonText: string) => {
+      try {
+        const parsed = JSON.parse(jsonText) as AppState;
+        if (!Array.isArray(parsed.boxes) || !Array.isArray(parsed.products)) {
+          throw new Error('Formato JSON inválido.');
+        }
+        const synced = syncProductsAndSales(parsed.products, parsed.sales ?? []);
+        setState({
+          ...EMPTY_APP_STATE,
+          ...parsed,
+          products: synced.products,
+          sales: synced.sales,
+        });
+        pushToast({
+          type: 'success',
+          title: 'Respaldo JSON restaurado',
+          detail: `${parsed.boxes.length} cajas, ${synced.products.length} productos, ${synced.sales.length} ventas.`,
+        });
+      } catch (err) {
+        pushToast({
+          type: 'error',
+          title: 'No se pudo importar el JSON',
+          detail: err instanceof Error ? err.message : 'Verifica el archivo.',
+        });
+      }
+    },
+    [pushToast]
+  );
+
+  const resetAllLocalData = useCallback(async () => {
+    await Promise.all([dataRepo.clearState(), photoStorage.clearAll()]);
+    setPhotos(new Map());
+    setState({ ...EMPTY_APP_STATE, seededSamplesLoaded: true });
+    setSelectedBoxId('ALL');
+    pushToast({
+      type: 'info',
+      title: 'Datos locales reiniciados',
+      detail: 'Puedes volver a importar los archivos Excel reales cuando quieras.',
+    });
+  }, [pushToast]);
+
+  const clearAuditLogs = useCallback(() => {
+    setState((prev) => ({ ...prev, auditLogs: [] }));
+  }, []);
+
+  const value = useMemo<InventoryContextValue>(
+    () => ({
+      state,
+      photos,
+      selectedBoxId,
+      setSelectedBoxId,
+      activeTab,
+      setActiveTab,
+      isBooting,
+      isImporting,
+      toasts,
+      dismissToast,
+      pushToast,
+      saveBox,
+      deleteBox,
+      saveProduct,
+      deleteProduct,
+      uploadProductPhoto,
+      removeProductPhoto,
+      createSale,
+      updateSale,
+      addPaymentToSale,
+      deletePaymentFromSale,
+      toggleSaleDelivered,
+      deleteSale,
+      importExcelFile,
+      loadWorkspaceSamples,
+      exportExcel,
+      exportPdf,
+      isExportingPdf,
+      googleSession,
+      isGoogleBusy,
+      driveExportables,
+      photoSyncProgress,
+      connectGoogleDrive,
+      disconnectGoogleDrive,
+      refreshDriveExportables,
+      uploadExcelToDrive,
+      uploadPdfToDrive,
+      downloadExportableFromDrive,
+      syncAllPhotosToDrive,
+      saveBackupToDrive,
+      restoreBackupFromDrive,
+      syncGoogleSheets,
+      updateCloudConfig,
+      exportJsonBackup,
+      importJsonBackup,
+      resetAllLocalData,
+      clearAuditLogs,
+    }),
+    [
+      state,
+      photos,
+      selectedBoxId,
+      activeTab,
+      isBooting,
+      isImporting,
+      toasts,
+      dismissToast,
+      pushToast,
+      saveBox,
+      deleteBox,
+      saveProduct,
+      deleteProduct,
+      uploadProductPhoto,
+      removeProductPhoto,
+      createSale,
+      updateSale,
+      addPaymentToSale,
+      deletePaymentFromSale,
+      toggleSaleDelivered,
+      deleteSale,
+      importExcelFile,
+      loadWorkspaceSamples,
+      exportExcel,
+      exportPdf,
+      isExportingPdf,
+      googleSession,
+      isGoogleBusy,
+      driveExportables,
+      photoSyncProgress,
+      connectGoogleDrive,
+      disconnectGoogleDrive,
+      refreshDriveExportables,
+      uploadExcelToDrive,
+      uploadPdfToDrive,
+      downloadExportableFromDrive,
+      syncAllPhotosToDrive,
+      saveBackupToDrive,
+      restoreBackupFromDrive,
+      syncGoogleSheets,
+      updateCloudConfig,
+      exportJsonBackup,
+      importJsonBackup,
+      resetAllLocalData,
+      clearAuditLogs,
+    ]
+  );
+
+  return <InventoryContext.Provider value={value}>{children}</InventoryContext.Provider>;
+};
+
+export function useInventory() {
+  const ctx = useContext(InventoryContext);
+  if (!ctx) throw new Error('useInventory debe usarse dentro de InventoryProvider');
+  return ctx;
+}
