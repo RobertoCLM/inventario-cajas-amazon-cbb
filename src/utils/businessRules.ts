@@ -113,10 +113,22 @@ export function enforceProductBusinessRules(
     precioFace: Math.max(0, Number(product.precioFace) || Number(product.precioMayor) || 0),
     precioFinal: Math.max(0, Number(product.precioFinal) || 0),
     precioVendidoReal: Math.max(0, Number(product.precioVendidoReal) || 0),
+    montoPagadoParcial:
+      product.estado === 'Entregado (Pago Parcial)'
+        ? Math.max(0, Number(product.montoPagadoParcial) || 0)
+        : 0,
+    fechaPagoParcial:
+      product.estado === 'Entregado (Pago Parcial)'
+        ? product.fechaPagoParcial || new Date().toISOString().slice(0, 10)
+        : undefined,
     montoSena:
       product.estado === 'Reservado'
         ? Math.max(0, Number(product.montoSena) || 0)
         : 0,
+    fechaSena:
+      product.estado === 'Reservado'
+        ? product.fechaSena || new Date().toISOString().slice(0, 10)
+        : undefined,
   };
 
   // If linked to an active sale, status is automatically driven by the sale state.
@@ -305,9 +317,11 @@ export function computeProductMetrics(
     cobradoRealItem = round2(product.precioVendidoReal > 0 ? product.precioVendidoReal : totalFinal);
     porCobrarItem = 0;
   } else if (product.estado === 'Entregado (Pago Parcial)') {
-    // Standalone partial item without linked sale record
-    cobradoRealItem = round2(product.precioVendidoReal);
-    porCobrarItem = round2(Math.max(0, totalFinal - product.precioVendidoReal));
+    // Standalone partial item without linked sale/lote record
+    const targetAmount = product.precioVendidoReal > 0 ? product.precioVendidoReal : totalFinal;
+    const paidPartial = round2(Math.max(0, product.montoPagadoParcial ?? 0));
+    cobradoRealItem = paidPartial;
+    porCobrarItem = round2(Math.max(0, targetAmount - paidPartial));
   } else if (product.estado === 'Reservado') {
     // Standalone reserved item: track deposit (seña) if left
     const sena = round2(Math.max(0, product.montoSena ?? 0));

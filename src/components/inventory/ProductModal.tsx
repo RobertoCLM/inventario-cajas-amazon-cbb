@@ -40,7 +40,12 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const [precioFinal, setPrecioFinal] = useState(0);
   const [estado, setEstado] = useState<ProductStatus>('Disponible');
   const [precioVendidoReal, setPrecioVendidoReal] = useState(0);
+  const [montoPagadoParcial, setMontoPagadoParcial] = useState(0);
+  const [fechaPagoParcial, setFechaPagoParcial] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
   const [montoSena, setMontoSena] = useState(0);
+  const [fechaSena, setFechaSena] = useState(() => new Date().toISOString().slice(0, 10));
   const [fotoKey, setFotoKey] = useState<string | undefined>(undefined);
   const [fotoNombre, setFotoNombre] = useState<string | undefined>(undefined);
   const [uploadNote, setUploadNote] = useState('');
@@ -59,9 +64,13 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       setPrecioMenor(editingProduct.precioMenor);
       setPrecioMayor(editingProduct.precioMayor);
       setPrecioFinal(editingProduct.precioFinal);
+      const today = new Date().toISOString().slice(0, 10);
       setEstado(editingProduct.estado);
       setPrecioVendidoReal(editingProduct.precioVendidoReal);
+      setMontoPagadoParcial(editingProduct.montoPagadoParcial ?? 0);
+      setFechaPagoParcial(editingProduct.fechaPagoParcial || today);
       setMontoSena(editingProduct.montoSena ?? 0);
+      setFechaSena(editingProduct.fechaSena || today);
       setFotoKey(editingProduct.fotoKey);
       setFotoNombre(editingProduct.fotoNombre);
       setUploadNote('');
@@ -84,9 +93,13 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       setPrecioMenor(0);
       setPrecioMayor(0);
       setPrecioFinal(0);
+      const today = new Date().toISOString().slice(0, 10);
       setEstado('Disponible');
       setPrecioVendidoReal(0);
+      setMontoPagadoParcial(0);
+      setFechaPagoParcial(today);
       setMontoSena(0);
+      setFechaSena(today);
       setFotoKey(undefined);
       setFotoNombre(undefined);
       setUploadNote('');
@@ -137,7 +150,17 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       precioFinal: round2(precioFinal),
       estado,
       precioVendidoReal: round2(precioVendidoReal),
+      montoPagadoParcial:
+        estado === 'Entregado (Pago Parcial)' ? round2(montoPagadoParcial) : 0,
+      fechaPagoParcial:
+        estado === 'Entregado (Pago Parcial)'
+          ? fechaPagoParcial || new Date().toISOString().slice(0, 10)
+          : undefined,
       montoSena: estado === 'Reservado' ? round2(montoSena) : 0,
+      fechaSena:
+        estado === 'Reservado'
+          ? fechaSena || new Date().toISOString().slice(0, 10)
+          : undefined,
       ventaId: editingProduct?.ventaId ?? null,
     };
 
@@ -393,22 +416,31 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                   : 'Precio Vendido Real (Bs)'}
               </label>
               {estado === 'Reservado' && !isLinkedToSale ? (
-                <>
-                  <input
-                    type="number"
-                    min={0}
-                    step="any"
-                    value={montoSena}
-                    onChange={(e) => setMontoSena(Number(e.target.value))}
-                    placeholder="0 si reservó sin seña"
-                    className="w-full rounded-xl border border-amber-300 bg-amber-50/40 px-3 py-2 text-sm font-bold text-amber-900"
-                  />
-                  <p className="mt-1 text-[11px] text-amber-800">
+                <div className="space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={montoSena}
+                      onChange={(e) => setMontoSena(Number(e.target.value))}
+                      placeholder="Seña Bs"
+                      className="w-full rounded-xl border border-amber-300 bg-amber-50/40 px-3 py-2 text-sm font-bold text-amber-900"
+                    />
+                    <input
+                      type="date"
+                      value={fechaSena}
+                      onChange={(e) => setFechaSena(e.target.value)}
+                      title="Fecha de reserva / seña"
+                      className="w-full rounded-xl border border-amber-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700"
+                    />
+                  </div>
+                  <p className="text-[11px] text-amber-800">
                     {montoSena > 0
-                      ? `Seña recibida: ${formatBs(montoSena)} • Saldo al entregar: ${formatBs(Math.max(0, cantidad * precioFinal - montoSena))}`
-                      : 'Deja en 0 si reservó sin dejar adelanto / seña.'}
+                      ? `Seña: ${formatBs(montoSena)} • Saldo al entregar: ${formatBs(Math.max(0, cantidad * precioFinal - montoSena))}`
+                      : 'Deja en 0 si reservó sin adelanto / seña.'}
                   </p>
-                </>
+                </div>
               ) : (
                 <>
                   <input
@@ -426,6 +458,43 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                     }}
                     className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-emerald-700 disabled:opacity-60"
                   />
+                  {estado === 'Entregado (Pago Parcial)' && !isLinkedToSale && (
+                    <div className="mt-2.5 space-y-1.5 rounded-xl border border-orange-200 bg-orange-50/60 p-2.5">
+                      <span className="block text-[11px] font-bold text-orange-900">
+                        Pago Parcial Recibido (Bs) y Fecha
+                      </span>
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="number"
+                          min={0}
+                          step="any"
+                          value={montoPagadoParcial}
+                          onChange={(e) => setMontoPagadoParcial(Number(e.target.value))}
+                          placeholder="Abonado Bs"
+                          className="w-full rounded-lg border border-orange-300 bg-white px-2.5 py-1.5 text-sm font-bold text-emerald-700"
+                        />
+                        <input
+                          type="date"
+                          value={fechaPagoParcial}
+                          onChange={(e) => setFechaPagoParcial(e.target.value)}
+                          title="Fecha del pago parcial"
+                          className="w-full rounded-lg border border-orange-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700"
+                        />
+                      </div>
+                      <p className="text-[11px] text-orange-900/80">
+                        Saldo pendiente:{' '}
+                        <strong>
+                          {formatBs(
+                            Math.max(
+                              0,
+                              (precioVendidoReal > 0 ? precioVendidoReal : cantidad * precioFinal) -
+                                montoPagadoParcial
+                            )
+                          )}
+                        </strong>
+                      </p>
+                    </div>
+                  )}
                   {precioVendidoReal > 0 && estado === 'Disponible' && (
                     <p className="mt-1 text-[11px] font-semibold text-amber-700">
                       Se cambiará automáticamente a "Vendido (100% pagado)" al guardar.

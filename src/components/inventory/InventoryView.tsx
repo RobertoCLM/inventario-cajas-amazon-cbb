@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Boxes,
   Camera,
   CheckSquare,
   Edit3,
@@ -120,6 +121,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartComboSale }
     };
   }, [boxMap, filteredProducts, salesMap, unitsByBox]);
 
+  const unlinkedPartialIds = useMemo(
+    () =>
+      filteredProducts
+        .filter((p) => p.estado === 'Entregado (Pago Parcial)' && !p.ventaId)
+        .map((p) => p.id),
+    [filteredProducts]
+  );
+
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
@@ -150,8 +159,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartComboSale }
             </p>
           </div>
 
-          <div className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-xl border border-slate-200/90 bg-slate-50/70 p-1 md:self-auto">
-            {selectedIds.length > 0 && (
+          <div className="inline-flex shrink-0 flex-wrap items-center gap-1.5 self-start rounded-xl border border-slate-200/90 bg-slate-50/70 p-1 md:self-auto">
+            {selectedIds.length > 0 ? (
               <button
                 onClick={() => {
                   onStartComboSale(selectedIds);
@@ -159,10 +168,19 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartComboSale }
                 }}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-amber-300"
               >
-                <ShoppingBag className="h-3.5 w-3.5" />
-                Combo ({selectedIds.length})
+                <Boxes className="h-3.5 w-3.5" />
+                Meter a Lote ({selectedIds.length})
               </button>
-            )}
+            ) : unlinkedPartialIds.length > 0 ? (
+              <button
+                onClick={() => onStartComboSale(unlinkedPartialIds)}
+                title="Agrupa los ítems en Entregado (Pago Parcial) dentro de un Lote para cliente con seguimiento de cuotas"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-orange-500 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-orange-600"
+              >
+                <Boxes className="h-3.5 w-3.5" />
+                Lote Pago Parcial ({unlinkedPartialIds.length})
+              </button>
+            ) : null}
             <button
               onClick={() => {
                 setEditingProduct(null);
@@ -258,8 +276,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartComboSale }
                     salesMap
                   );
                   const photo = p.fotoKey ? photos.get(p.fotoKey) : undefined;
-                  const canSelectForCombo = p.estado === 'Disponible' && !p.ventaId;
+                  const canSelectForLote =
+                    !p.ventaId &&
+                    (p.estado === 'Disponible' ||
+                      p.estado === 'Entregado (Pago Parcial)' ||
+                      p.estado === 'Reservado');
                   const isSelected = selectedIds.includes(p.id);
+                  const todayIso = new Date().toISOString().slice(0, 10);
 
                   return (
                     <tr
@@ -271,13 +294,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartComboSale }
                       <td className="px-3 py-2.5 text-center">
                         <input
                           type="checkbox"
-                          disabled={!canSelectForCombo}
+                          disabled={!canSelectForLote}
                           checked={isSelected}
                           onChange={() => toggleSelect(p.id)}
                           title={
-                            canSelectForCombo
-                              ? 'Seleccionar para venta en combo'
-                              : 'Solo ítems disponibles sin venta activa'
+                            canSelectForLote
+                              ? 'Seleccionar para meter en un lote / combo de cliente'
+                              : 'Ya vendido al 100%, de uso personal o incluido en un lote activo'
                           }
                           className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500 disabled:opacity-30"
                         />
@@ -453,7 +476,19 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartComboSale }
                                   estado: nextStatus,
                                   precioVendidoReal:
                                     nextStatus === 'Disponible' ? 0 : p.precioVendidoReal,
+                                  montoPagadoParcial:
+                                    nextStatus === 'Entregado (Pago Parcial)'
+                                      ? (p.montoPagadoParcial ?? 0)
+                                      : 0,
+                                  fechaPagoParcial:
+                                    nextStatus === 'Entregado (Pago Parcial)'
+                                      ? p.fechaPagoParcial || todayIso
+                                      : undefined,
                                   montoSena: nextStatus === 'Reservado' ? (p.montoSena ?? 0) : 0,
+                                  fechaSena:
+                                    nextStatus === 'Reservado'
+                                      ? p.fechaSena || todayIso
+                                      : undefined,
                                 });
                               }}
                               className={`w-full rounded-lg border px-2 py-1 text-[11px] font-semibold focus:outline-none ${STATUS_STYLE[p.estado]}`}
@@ -464,27 +499,104 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartComboSale }
                                 </option>
                               ))}
                             </select>
+
+                            {/* Inline payment + auto-today calendar date for Entregado (Pago Parcial) */}
+                            {p.estado === 'Entregado (Pago Parcial)' && (
+                              <div className="space-y-1 rounded-lg border border-orange-200/80 bg-orange-50/60 p-1.5">
+                                <div className="flex items-center gap-1">
+                                  <span className="text-[10px] font-bold text-orange-900">Abono Bs:</span>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step="any"
+                                    value={p.montoPagadoParcial ?? 0}
+                                    onChange={(e) =>
+                                      saveProduct({
+                                        ...p,
+                                        montoPagadoParcial: round2(Number(e.target.value) || 0),
+                                        fechaPagoParcial: p.fechaPagoParcial || todayIso,
+                                      })
+                                    }
+                                    placeholder="0"
+                                    title="Monto abonado hasta ahora (Bs)"
+                                    className="w-16 rounded border border-orange-300 bg-white px-1.5 py-0.5 text-right text-[11px] font-bold text-emerald-700 focus:border-orange-500 focus:outline-none"
+                                  />
+                                  <span className="text-[10px] font-semibold text-amber-800">
+                                    Saldo: {formatBsCompact(metrics.porCobrarItem)}
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-between gap-1">
+                                  <input
+                                    type="date"
+                                    value={p.fechaPagoParcial || todayIso}
+                                    onChange={(e) =>
+                                      saveProduct({
+                                        ...p,
+                                        fechaPagoParcial: e.target.value || todayIso,
+                                      })
+                                    }
+                                    title="Fecha del pago parcial (por defecto hoy)"
+                                    className="rounded border border-orange-200 bg-white px-1 py-0.5 text-[10px] font-medium text-slate-700"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => onStartComboSale([p.id])}
+                                    title="Meter este artículo en un Lote de cliente para registrar varios pagos"
+                                    className="rounded bg-orange-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-orange-700"
+                                  >
+                                    + Lote
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Inline seña + auto-today calendar date for Reservado */}
                             {p.estado === 'Reservado' && (
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-[10px] font-bold text-amber-800">Seña Bs:</span>
-                                <input
-                                  type="number"
-                                  min={0}
-                                  step="any"
-                                  value={p.montoSena ?? 0}
-                                  onChange={(e) =>
-                                    saveProduct({
-                                      ...p,
-                                      montoSena: round2(Number(e.target.value) || 0),
-                                    })
-                                  }
-                                  placeholder="0"
-                                  title="Monto de seña / adelanto de reserva (Bs)"
-                                  className="w-16 rounded-md border border-amber-300 bg-amber-50/70 px-1.5 py-0.5 text-right text-[11px] font-bold text-amber-950 focus:border-amber-500 focus:bg-white focus:outline-none"
-                                />
-                                <span className="text-[10px] text-slate-400">
-                                  {(p.montoSena ?? 0) > 0 ? 'con seña' : 'sin seña'}
-                                </span>
+                              <div className="space-y-1 rounded-lg border border-amber-200/80 bg-amber-50/60 p-1.5">
+                                <div className="flex items-center gap-1">
+                                  <span className="text-[10px] font-bold text-amber-900">Seña Bs:</span>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step="any"
+                                    value={p.montoSena ?? 0}
+                                    onChange={(e) =>
+                                      saveProduct({
+                                        ...p,
+                                        montoSena: round2(Number(e.target.value) || 0),
+                                        fechaSena: p.fechaSena || todayIso,
+                                      })
+                                    }
+                                    placeholder="0"
+                                    title="Monto de seña / adelanto de reserva (Bs)"
+                                    className="w-16 rounded border border-amber-300 bg-white px-1.5 py-0.5 text-right text-[11px] font-bold text-amber-950 focus:border-amber-500 focus:outline-none"
+                                  />
+                                  <span className="text-[10px] text-slate-500">
+                                    {(p.montoSena ?? 0) > 0 ? 'con seña' : 'sin seña'}
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-between gap-1">
+                                  <input
+                                    type="date"
+                                    value={p.fechaSena || todayIso}
+                                    onChange={(e) =>
+                                      saveProduct({
+                                        ...p,
+                                        fechaSena: e.target.value || todayIso,
+                                      })
+                                    }
+                                    title="Fecha de reserva / seña (por defecto hoy)"
+                                    className="rounded border border-amber-200 bg-white px-1 py-0.5 text-[10px] font-medium text-slate-700"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => onStartComboSale([p.id])}
+                                    title="Pasar a Lote / Reserva en Ventas y Abonos"
+                                    className="rounded bg-amber-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-amber-700"
+                                  >
+                                    + Lote
+                                  </button>
+                                </div>
                               </div>
                             )}
                           </div>
@@ -526,11 +638,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartComboSale }
                       {/* Actions */}
                       <td className="whitespace-nowrap px-3 py-2.5 text-center">
                         <div className="inline-flex items-center gap-1">
-                          {canSelectForCombo && (
+                          {canSelectForLote && (
                             <button
                               type="button"
                               onClick={() => onStartComboSale([p.id])}
-                              title="Vender este producto"
+                              title="Meter este producto en una venta o lote de cliente"
                               className="rounded-lg p-1.5 text-emerald-600 hover:bg-emerald-50"
                             >
                               <ShoppingBag className="h-4 w-4" />

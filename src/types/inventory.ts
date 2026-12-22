@@ -41,8 +41,11 @@ export interface Product {
   precioFace: number; // Proyección Publicado Face (Bs) — unitario
   precioFinal: number; // Precio Final (Bs) — unitario
   estado: ProductStatus;
-  precioVendidoReal: number; // Precio Vendido Real (Bs) — monto total vendido del ítem
-  montoSena?: number; // Monto de seña / adelanto si está en estado "Reservado" sin venta vinculada
+  precioVendidoReal: number; // Precio Vendido Real (Bs) — monto acordado de venta del ítem
+  montoPagadoParcial?: number; // Monto abonado hasta ahora si está en "Entregado (Pago Parcial)" sin lote/venta
+  fechaPagoParcial?: string; // YYYY-MM-DD fecha del pago parcial (por defecto hoy, editable)
+  montoSena?: number; // Monto de seña / adelanto si está en "Reservado" sin venta vinculada
+  fechaSena?: string; // YYYY-MM-DD fecha de la seña de reserva (por defecto hoy, editable)
   ventaId?: string | null; // FK to Sale (Ventas_y_Abonos)
   notas?: string;
 }

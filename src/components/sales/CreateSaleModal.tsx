@@ -18,7 +18,9 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
   const { state, selectedBoxId, createSale } = useInventory();
 
   const [saleMode, setSaleMode] = useState<SaleType>('articulos');
-  const [includePartialUnlinked, setIncludePartialUnlinked] = useState(false);
+  const [itemStatusFilter, setItemStatusFilter] = useState<
+    'ALL' | 'Entregado (Pago Parcial)' | 'Disponible' | 'Reservado'
+  >('ALL');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [search, setSearch] = useState('');
 
@@ -44,16 +46,13 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
     () =>
       state.products.filter((p) => {
         if (p.ventaId) return false;
-        if (p.estado === 'Disponible') return true;
-        if (
-          includePartialUnlinked &&
-          (p.estado === 'Entregado (Pago Parcial)' || p.estado === 'Reservado')
-        ) {
-          return true;
-        }
-        return false;
+        return (
+          p.estado === 'Entregado (Pago Parcial)' ||
+          p.estado === 'Disponible' ||
+          p.estado === 'Reservado'
+        );
       }),
-    [includePartialUnlinked, state.products]
+    [state.products]
   );
 
   const boxMap = useMemo(() => new Map(state.boxes.map((b) => [b.id, b])), [state.boxes]);
@@ -64,8 +63,12 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
     const validPreselected = initialProductIds.filter((id) =>
       state.products.some((p) => p.id === id && !p.ventaId)
     );
-    setSaleMode(validPreselected.length > 0 ? 'articulos' : 'articulos');
-    setIncludePartialUnlinked(false);
+    const preselectedItems = state.products.filter((p) => validPreselected.includes(p.id));
+    const allReservedOnly =
+      preselectedItems.length > 0 && preselectedItems.every((p) => p.estado === 'Reservado');
+
+    setSaleMode('articulos');
+    setItemStatusFilter('ALL');
     setSelectedIds(validPreselected);
     setSearch('');
     setLoteBoxId(selectedBoxId !== 'ALL' ? selectedBoxId : state.boxes[0]?.id ?? '');
@@ -76,18 +79,42 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
     setFecha(today);
     setFechaProximoPago('');
     setCustomTotalTouched(false);
-    setEntregado(true);
-    setAbonoFecha(today);
-    setAbonoMetodo('QR');
-    setAbonoNota('Pago #1 (Inicial)');
-    setNotas('');
+    setEntregado(!allReservedOnly);
 
-    const sum = validPreselected.reduce((acc, id) => {
-      const p = state.products.find((x) => x.id === id);
-      return acc + (p ? p.precioFinal * Math.max(1, p.cantidad) : 0);
-    }, 0);
-    setTotalVenta(round2(sum));
-    setAbonoMonto(round2(sum));
+    const sumTarget = round2(
+      preselectedItems.reduce((acc, p) => {
+        const linePrice =
+          p.precioVendidoReal > 0 ? p.precioVendidoReal : p.precioFinal * Math.max(1, p.cantidad);
+        return acc + linePrice;
+      }, 0)
+    );
+
+    const existingPaidSum = round2(
+      preselectedItems.reduce((acc, p) => {
+        if (p.estado === 'Entregado (Pago Parcial)') return acc + (p.montoPagadoParcial ?? 0);
+        if (p.estado === 'Reservado') return acc + (p.montoSena ?? 0);
+        return acc;
+      }, 0)
+    );
+
+    const existingDate =
+      preselectedItems.find((p) => p.fechaPagoParcial || p.fechaSena)?.fechaPagoParcial ||
+      preselectedItems.find((p) => p.fechaSena)?.fechaSena ||
+      today;
+
+    setAbonoFecha(existingDate);
+    setAbonoMetodo('QR');
+    setAbonoNota(allReservedOnly ? 'Seña de reserva' : 'Pago #1 (Inicial)');
+    setNotas('');
+    setTotalVenta(sumTarget);
+    // If items already had partial payments / señas recorded, carry them over automatically!
+    setAbonoMonto(
+      preselectedItems.some(
+        (p) => p.estado === 'Entregado (Pago Parcial)' || p.estado === 'Reservado'
+      )
+        ? existingPaidSum
+        : sumTarget
+    );
   }, [initialProductIds, open, selectedBoxId, state.boxes, state.products]);
 
   const selectedProducts = useMemo(
@@ -98,25 +125,42 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
   const sumLista = useMemo(
     () =>
       round2(
-        selectedProducts.reduce((acc, p) => acc + p.precioFinal * Math.max(1, p.cantidad), 0)
+        selectedProducts.reduce((acc, p) => {
+          const linePrice =
+            p.precioVendidoReal > 0 ? p.precioVendidoReal : p.precioFinal * Math.max(1, p.cantidad);
+          return acc + linePrice;
+        }, 0)
       ),
     [selectedProducts]
   );
 
   useEffect(() => {
-    if (saleMode === 'articulos' && !customTotalTouched) {
+    if (saleMode === 'articulos' && !customTotalTouched && selectedProducts.length > 0) {
       setTotalVenta(sumLista);
-      setAbonoMonto(sumLista);
+      const hasPartialOrReserved = selectedProducts.some(
+        (p) => p.estado === 'Entregado (Pago Parcial)' || p.estado === 'Reservado'
+      );
+      if (hasPartialOrReserved) {
+        const carriedPaid = round2(
+          selectedProducts.reduce((acc, p) => {
+            if (p.estado === 'Entregado (Pago Parcial)') return acc + (p.montoPagadoParcial ?? 0);
+            if (p.estado === 'Reservado') return acc + (p.montoSena ?? 0);
+            return acc;
+          }, 0)
+        );
+        setAbonoMonto(carriedPaid);
+      }
     }
-  }, [customTotalTouched, saleMode, sumLista]);
+  }, [customTotalTouched, saleMode, selectedProducts, sumLista]);
 
   const filteredAvailable = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return eligibleProducts;
-    return eligibleProducts.filter((p) =>
-      `${p.codigo} ${p.nombre} ${p.categoria}`.toLowerCase().includes(q)
-    );
-  }, [eligibleProducts, search]);
+    return eligibleProducts.filter((p) => {
+      if (itemStatusFilter !== 'ALL' && p.estado !== itemStatusFilter) return false;
+      if (q && !`${p.codigo} ${p.nombre} ${p.categoria}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [eligibleProducts, itemStatusFilter, search]);
 
   if (!open) return null;
 
@@ -215,7 +259,7 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                     : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
-                Artículos / Combo
+                Lote de Artículos
               </button>
               <button
                 type="button"
@@ -233,7 +277,7 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                     : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
-                Lote para Cliente
+                Lote Libre (Sin SKU)
               </button>
             </div>
 
@@ -326,15 +370,29 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                   />
                 </div>
 
-                <label className="mb-2.5 flex cursor-pointer items-center gap-2 text-[11px] text-slate-600">
-                  <input
-                    type="checkbox"
-                    checked={includePartialUnlinked}
-                    onChange={(e) => setIncludePartialUnlinked(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded border-slate-300 text-brand-600"
-                  />
-                  Incluir ítems marcados "Pago Parcial / Reservado" sin venta vinculada
-                </label>
+                <div className="mb-2.5 flex flex-wrap gap-1">
+                  {(
+                    [
+                      ['ALL', 'Todos'],
+                      ['Entregado (Pago Parcial)', 'Pago Parcial'],
+                      ['Disponible', 'Disponibles'],
+                      ['Reservado', 'Reservados'],
+                    ] as const
+                  ).map(([val, lbl]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setItemStatusFilter(val)}
+                      className={`rounded-lg px-2 py-1 text-[10px] font-bold transition ${
+                        itemStatusFilter === val
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
 
                 <div className="max-h-72 flex-1 space-y-1.5 overflow-y-auto pr-1">
                   {filteredAvailable.length === 0 ? (
@@ -374,11 +432,25 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                               <p className="text-[11px] text-slate-500">
                                 <span className="font-mono font-semibold">{p.codigo}</span> •{' '}
                                 {box?.codigo}
+                                {p.estado === 'Entregado (Pago Parcial)' && (
+                                  <span className="ml-1 rounded bg-orange-100 px-1 py-0.5 text-[9px] font-bold text-orange-800">
+                                    Pago Parcial
+                                  </span>
+                                )}
+                                {p.estado === 'Reservado' && (
+                                  <span className="ml-1 rounded bg-amber-100 px-1 py-0.5 text-[9px] font-bold text-amber-800">
+                                    Reservado
+                                  </span>
+                                )}
                               </p>
                             </div>
                           </div>
                           <span className="shrink-0 text-xs font-bold text-slate-800">
-                            {formatBsCompact(p.precioFinal * Math.max(1, p.cantidad))}
+                            {formatBsCompact(
+                              p.precioVendidoReal > 0
+                                ? p.precioVendidoReal
+                                : p.precioFinal * Math.max(1, p.cantidad)
+                            )}
                           </span>
                         </button>
                       );
