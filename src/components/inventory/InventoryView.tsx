@@ -3,11 +3,15 @@ import {
   Boxes,
   Camera,
   CheckSquare,
+  Clock,
   Edit3,
+  Flame,
   Globe,
   Image as ImageIcon,
   LayoutGrid,
   List,
+  Megaphone,
+  Percent,
   Plus,
   Search,
   ShoppingBag,
@@ -22,6 +26,7 @@ import {
   computeProductMetrics,
   formatBs,
   formatBsCompact,
+  getDaysInStock,
   round2,
 } from '../../utils/businessRules';
 import { ProductModal } from './ProductModal';
@@ -55,6 +60,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     selectedBoxId,
     saveProduct,
     deleteProduct,
+    applyBulkDiscount,
     uploadProductPhoto,
     setActiveTab,
   } = useInventory();
@@ -62,6 +68,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [publishFilter, setPublishFilter] = useState<'ALL' | 'UNPUBLISHED' | 'PUBLISHED' | 'STALE'>(
+    'ALL'
+  );
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -101,18 +110,51 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     [boxProducts]
   );
 
+  const quickFilterCounts = useMemo(() => {
+    let unpublished = 0;
+    let published = 0;
+    let stale = 0;
+    for (const p of boxProducts) {
+      if (p.estado === 'Disponible') {
+        if (p.publicado) published++;
+        else unpublished++;
+        const days = getDaysInStock(boxMap.get(p.boxId)?.fechaCompra);
+        if (days >= 30) stale++;
+      }
+    }
+    return { unpublished, published, stale };
+  }, [boxMap, boxProducts]);
+
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return boxProducts.filter((p) => {
       if (categoryFilter !== 'ALL' && p.categoria !== categoryFilter) return false;
       if (statusFilter !== 'ALL' && p.estado !== statusFilter) return false;
+      if (publishFilter === 'UNPUBLISHED' && (p.estado !== 'Disponible' || p.publicado)) {
+        return false;
+      }
+      if (publishFilter === 'PUBLISHED' && !p.publicado) return false;
+      if (publishFilter === 'STALE') {
+        const days = getDaysInStock(boxMap.get(p.boxId)?.fechaCompra);
+        if (p.estado !== 'Disponible' || days < 30) return false;
+      }
       if (q) {
         const hay = `${p.codigo} ${p.nombre} ${p.especificaciones} ${p.categoria}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [boxProducts, categoryFilter, search, statusFilter]);
+  }, [boxMap, boxProducts, categoryFilter, publishFilter, search, statusFilter]);
+
+  const staleFilteredIds = useMemo(
+    () =>
+      filteredProducts
+        .filter(
+          (p) => p.estado === 'Disponible' && getDaysInStock(boxMap.get(p.boxId)?.fechaCompra) >= 30
+        )
+        .map((p) => p.id),
+    [boxMap, filteredProducts]
+  );
 
   const totals = useMemo(() => {
     let cant = 0;
@@ -317,6 +359,74 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             ))}
           </select>
         </div>
+
+        {/* Publication & Stale Stock (+30d) Filter Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200/80 bg-slate-100/80 p-0.5">
+            {(
+              [
+                ['ALL', 'Todo el stock'],
+                ['UNPUBLISHED', `Sin publicar (${quickFilterCounts.unpublished})`],
+                ['PUBLISHED', `Publicados (${quickFilterCounts.published})`],
+                ['STALE', `Stock frío +30d (${quickFilterCounts.stale})`],
+              ] as const
+            ).map(([key, lbl]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setPublishFilter(key)}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                  publishFilter === key
+                    ? key === 'STALE'
+                      ? 'bg-amber-500 text-white shadow-sm'
+                      : 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+
+          {/* Bulk liquidation actions for stale or selected Disponible items */}
+          {(selectedIds.length > 0 || (publishFilter === 'STALE' && staleFilteredIds.length > 0)) && (
+            <div className="inline-flex items-center gap-1.5">
+              <span className="hidden text-[11px] font-semibold text-slate-500 sm:inline">
+                Remate rápido:
+              </span>
+              {[15, 20].map((pct) => {
+                const targetIds = selectedIds.length > 0 ? selectedIds : staleFilteredIds;
+                return (
+                  <button
+                    key={pct}
+                    type="button"
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          `¿Bajar -${pct}% el Precio Final de ${targetIds.length} producto(s) disponibles?`
+                        )
+                      ) {
+                        applyBulkDiscount(targetIds, pct);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100"
+                  >
+                    <Percent className="h-3 w-3" /> -{pct}%
+                  </button>
+                );
+              })}
+              {publishFilter === 'STALE' && staleFilteredIds.length > 0 && selectedIds.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => onStartComboSale(staleFilteredIds.slice(0, 6))}
+                  className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-700"
+                >
+                  <Flame className="h-3 w-3" /> Combo Remate
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Cards View (Mobile-first crisp cards) OR Full 13-Column Table */}
@@ -405,9 +515,49 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         <p className="mt-1 line-clamp-2 text-sm font-bold leading-snug text-slate-900">
                           {p.nombre}
                         </p>
-                        <p className="mt-0.5 text-[11px] font-medium text-slate-500">
-                          {p.categoria} • Cant: {p.cantidad}
-                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                          <span>
+                            {p.categoria} • Cant: {p.cantidad}
+                          </span>
+                          {p.estado === 'Disponible' && (() => {
+                            const days = getDaysInStock(box?.fechaCompra);
+                            if (days >= 60) {
+                              return (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
+                                  <Flame className="h-2.5 w-2.5" /> {days}d
+                                </span>
+                              );
+                            }
+                            if (days >= 30) {
+                              return (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                  <Clock className="h-2.5 w-2.5" /> {days}d
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
+                          {p.estado === 'Disponible' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                saveProduct({
+                                  ...p,
+                                  publicado: !p.publicado,
+                                  fechaPublicacion: !p.publicado ? todayIso : undefined,
+                                })
+                              }
+                              className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold transition ${
+                                p.publicado
+                                  ? 'bg-sky-100 text-sky-800 ring-1 ring-sky-200'
+                                  : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                              }`}
+                            >
+                              <Megaphone className="h-2.5 w-2.5" />
+                              {p.publicado ? 'Publicado' : 'Sin pub.'}
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
 
@@ -766,11 +916,56 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       {/* 3. Producto / Modelo */}
                       <td className="px-3 py-2.5">
                         <p className="font-semibold text-slate-900 leading-snug">{p.nombre}</p>
-                        {p.rotacionTier && (
-                          <span className="mt-0.5 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
-                            Rotación {p.rotacionTier}
-                          </span>
-                        )}
+                        <div className="mt-1 flex flex-wrap items-center gap-1">
+                          {p.rotacionTier && (
+                            <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                              Rotación {p.rotacionTier}
+                            </span>
+                          )}
+                          {p.estado === 'Disponible' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                saveProduct({
+                                  ...p,
+                                  publicado: !p.publicado,
+                                  fechaPublicacion: !p.publicado ? todayIso : undefined,
+                                })
+                              }
+                              title={
+                                p.publicado
+                                  ? `Publicado el ${p.fechaPublicacion || todayIso} (clic para desmarcar)`
+                                  : 'Marcar como publicado en FB / WhatsApp / TikTok'
+                              }
+                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold transition ${
+                                p.publicado
+                                  ? 'bg-sky-100 text-sky-800 ring-1 ring-sky-200'
+                                  : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                              }`}
+                            >
+                              <Megaphone className="h-2.5 w-2.5" />
+                              {p.publicado ? 'Publicado' : 'Sin pub.'}
+                            </button>
+                          )}
+                          {p.estado === 'Disponible' && (() => {
+                            const days = getDaysInStock(box?.fechaCompra);
+                            if (days >= 60) {
+                              return (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
+                                  <Flame className="h-2.5 w-2.5" /> {days}d estancado
+                                </span>
+                              );
+                            }
+                            if (days >= 30) {
+                              return (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                  <Clock className="h-2.5 w-2.5" /> {days}d frío
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
+                        </div>
                       </td>
 
                       {/* 4. Especificaciones */}

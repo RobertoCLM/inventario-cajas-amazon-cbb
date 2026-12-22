@@ -1,9 +1,12 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
+  CalendarClock,
   CheckCircle2,
   Coins,
+  CreditCard,
+  MessageCircle,
   Package,
   PiggyBank,
   TrendingUp,
@@ -29,7 +32,8 @@ import {
   formatPct,
   round2,
 } from '../../utils/businessRules';
-import { ProductStatus } from '../../types/inventory';
+import { ProductStatus, Sale } from '../../types/inventory';
+import { AddPaymentModal } from '../sales/AddPaymentModal';
 
 const STATUS_BADGE_COLORS: Record<ProductStatus, string> = {
   Disponible: 'bg-sky-100 text-sky-800 border-sky-200',
@@ -41,6 +45,38 @@ const STATUS_BADGE_COLORS: Record<ProductStatus, string> = {
 
 export const DashboardView: React.FC = () => {
   const { state, selectedBoxId, setActiveTab, setSelectedBoxId } = useInventory();
+  const [quickPaySale, setQuickPaySale] = useState<Sale | null>(null);
+
+  // Collections & Deliveries Agenda ("Hoy toca cobrar...")
+  const agendaItems = useMemo(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    const inSevenDays = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+
+    const pendingSales = state.sales.filter((s) => {
+      if (s.saldoPendiente <= 0) return false;
+      if (selectedBoxId !== 'ALL') {
+        const inItems = s.items.some((i) => i.boxId === selectedBoxId);
+        const inLote = s.items.length === 0 && s.boxId === selectedBoxId;
+        if (!inItems && !inLote) return false;
+      }
+      return true;
+    });
+
+    return pendingSales
+      .map((s) => {
+        const due = s.fechaProximoPago;
+        let urgency: 'overdue' | 'today' | 'upcoming' | 'reserved' | 'open' = 'open';
+        if (due && due < today) urgency = 'overdue';
+        else if (due && due === today) urgency = 'today';
+        else if (due && due <= inSevenDays) urgency = 'upcoming';
+        else if (!s.entregado) urgency = 'reserved';
+        return { sale: s, urgency };
+      })
+      .sort((a, b) => {
+        const order = { overdue: 0, today: 1, upcoming: 2, reserved: 3, open: 4 };
+        return order[a.urgency] - order[b.urgency];
+      });
+  }, [selectedBoxId, state.sales]);
 
   const kpi = useMemo(
     () => computeBoxSummary(state.boxes, state.products, state.sales, selectedBoxId),
@@ -174,6 +210,109 @@ export const DashboardView: React.FC = () => {
           </p>
         </div>
       </div>
+
+      {/* Collections & Reservations Agenda ("Hoy toca cobrar...") */}
+      {agendaItems.length > 0 && (
+        <div className="rounded-2xl border border-amber-200/90 bg-white p-4 shadow-sm">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="rounded-xl bg-amber-100 p-2 text-amber-700">
+                <CalendarClock className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  Agenda de Cobros y Reservas ({agendaItems.length} pendientes)
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Cobra o envía recordatorio por WhatsApp en 1 toque sin salir del Dashboard.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('sales')}
+              className="text-xs font-bold text-brand-600 hover:underline"
+            >
+              Ver todos en Ventas →
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+            {agendaItems.slice(0, 6).map(({ sale, urgency }) => {
+              const cleanDigits = sale.telefono.replace(/\D/g, '');
+              const phonePrefix =
+                cleanDigits.length === 8
+                  ? `591${cleanDigits}`
+                  : cleanDigits.length > 8
+                    ? cleanDigits
+                    : '';
+              const waMsg = `Hola ${sale.cliente}, te escribo amablemente para recordarte tu saldo pendiente de ${formatBs(sale.saldoPendiente)} (${sale.id}). Cuando gustes puedes pasarlo por QR o efectivo. ¡Gracias!`;
+              const waUrl = `https://wa.me/${phonePrefix}?text=${encodeURIComponent(waMsg)}`;
+
+              const badgeStyle =
+                urgency === 'overdue'
+                  ? 'bg-rose-100 text-rose-800'
+                  : urgency === 'today'
+                    ? 'bg-amber-100 text-amber-900'
+                    : urgency === 'reserved'
+                      ? 'bg-sky-100 text-sky-800'
+                      : 'bg-slate-100 text-slate-600';
+              const badgeText =
+                urgency === 'overdue'
+                  ? `Vencido (${sale.fechaProximoPago})`
+                  : urgency === 'today'
+                    ? 'Cobrar HOY'
+                    : urgency === 'upcoming'
+                      ? `Próx. ${sale.fechaProximoPago}`
+                      : urgency === 'reserved'
+                        ? 'Reserva por entregar'
+                        : 'Saldo activo';
+
+              return (
+                <div
+                  key={sale.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-xs font-bold text-slate-900">
+                        {sale.cliente}
+                      </span>
+                      <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${badgeStyle}`}>
+                        {badgeText}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      <span className="font-mono font-semibold">{sale.id}</span> • Saldo:{' '}
+                      <strong className="text-amber-800">{formatBs(sale.saldoPendiente)}</strong>
+                    </p>
+                  </div>
+
+                  <div className="inline-flex shrink-0 items-center divide-x divide-slate-200 overflow-hidden rounded-lg border border-slate-200 bg-white">
+                    <a
+                      href={waUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      title="Recordatorio por WhatsApp"
+                      className="p-1.5 text-emerald-600 hover:bg-emerald-50"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => setQuickPaySale(sale)}
+                      title="Registrar abono ahora"
+                      className="inline-flex items-center gap-1 bg-emerald-600 px-2 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                    >
+                      <CreditCard className="h-3 w-3" /> Abonar
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Primary KPI Grid */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -509,6 +648,7 @@ export const DashboardView: React.FC = () => {
           </div>
         )}
       </div>
+      <AddPaymentModal sale={quickPaySale} onClose={() => setQuickPaySale(null)} />
     </div>
   );
 };

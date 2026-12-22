@@ -12,10 +12,12 @@ import {
   Edit3,
   MessageCircle,
   Plus,
+  QrCode,
   Receipt,
   ShoppingBag,
   Trash2,
   Truck,
+  Users,
   Wallet,
   X,
 } from 'lucide-react';
@@ -25,6 +27,7 @@ import { formatBs, formatBsCompact, round2 } from '../../utils/businessRules';
 import { AddPaymentModal } from './AddPaymentModal';
 import { EditSaleModal } from './EditSaleModal';
 import { ReceiptModal } from './ReceiptModal';
+import { PaymentQrModal } from './PaymentQrModal';
 
 interface SalesViewProps {
   onOpenNewSale: () => void;
@@ -83,11 +86,13 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
     deleteSale,
   } = useInventory();
 
+  const [subTab, setSubTab] = useState<'operaciones' | 'clientes' | 'arqueo'>('operaciones');
   const [paymentFilter, setPaymentFilter] = useState<'ALL' | SalePaymentStatus>('ALL');
   const [expandedSaleId, setExpandedSaleId] = useState<string | null>(null);
   const [paymentTargetSale, setPaymentTargetSale] = useState<Sale | null>(null);
   const [editingSale, setEditingSale] = useState<Sale | null>(null);
   const [receiptSale, setReceiptSale] = useState<Sale | null>(null);
+  const [qrModalOpen, setQrModalOpen] = useState(false);
   const [editingPaymentKey, setEditingPaymentKey] = useState<{
     saleId: string;
     paymentId: string;
@@ -142,6 +147,102 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
     return { totalVendido, totalPagado, saldoPendiente };
   }, [filteredSales]);
 
+  // Mini-CRM Clients Aggregation
+  const clientProfiles = useMemo(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    const map = new Map<
+      string,
+      {
+        key: string;
+        nombre: string;
+        telefono: string;
+        comprasCount: number;
+        totalComprado: number;
+        totalPagado: number;
+        deudaActual: number;
+        tieneAtraso: boolean;
+        ultimaFecha: string;
+        sales: Sale[];
+      }
+    >();
+
+    for (const s of state.sales) {
+      const key = s.cliente.trim().toLowerCase() || 'sin-nombre';
+      const existing = map.get(key) ?? {
+        key,
+        nombre: s.cliente.trim() || 'Sin nombre',
+        telefono: s.telefono || '',
+        comprasCount: 0,
+        totalComprado: 0,
+        totalPagado: 0,
+        deudaActual: 0,
+        tieneAtraso: false,
+        ultimaFecha: s.fecha,
+        sales: [],
+      };
+      existing.comprasCount += 1;
+      existing.totalComprado = round2(existing.totalComprado + s.totalVenta);
+      existing.totalPagado = round2(existing.totalPagado + s.totalPagado);
+      existing.deudaActual = round2(existing.deudaActual + s.saldoPendiente);
+      if (s.telefono && !existing.telefono) existing.telefono = s.telefono;
+      if (s.fecha > existing.ultimaFecha) existing.ultimaFecha = s.fecha;
+      if (s.saldoPendiente > 0 && s.fechaProximoPago && s.fechaProximoPago < today) {
+        existing.tieneAtraso = true;
+      }
+      existing.sales.push(s);
+      map.set(key, existing);
+    }
+
+    return Array.from(map.values()).sort(
+      (a, b) => b.deudaActual - a.deudaActual || b.totalComprado - a.totalComprado
+    );
+  }, [state.sales]);
+
+  // Cash Reconciliation (Arqueo de Caja by Collector x Payment Method)
+  const arqueo = useMemo(() => {
+    const byMethod: Record<PaymentMethod, number> = {
+      Efectivo: 0,
+      QR: 0,
+      Transferencia: 0,
+    };
+    const byCollector = new Map<
+      string,
+      {
+        usuario: string;
+        Efectivo: number;
+        QR: number;
+        Transferencia: number;
+        total: number;
+        pagosCount: number;
+      }
+    >();
+
+    for (const s of state.sales) {
+      for (const ab of s.abonos) {
+        const who = ab.cobradoPor?.trim() || 'Principal';
+        byMethod[ab.metodo] = round2((byMethod[ab.metodo] ?? 0) + ab.montoBs);
+        const row = byCollector.get(who) ?? {
+          usuario: who,
+          Efectivo: 0,
+          QR: 0,
+          Transferencia: 0,
+          total: 0,
+          pagosCount: 0,
+        };
+        row[ab.metodo] = round2(row[ab.metodo] + ab.montoBs);
+        row.total = round2(row.total + ab.montoBs);
+        row.pagosCount += 1;
+        byCollector.set(who, row);
+      }
+    }
+
+    return {
+      byMethod,
+      totalGeneral: round2(byMethod.Efectivo + byMethod.QR + byMethod.Transferencia),
+      collectors: Array.from(byCollector.values()).sort((a, b) => b.total - a.total),
+    };
+  }, [state.sales]);
+
   return (
     <div className="space-y-5">
       {/* Header */}
@@ -155,13 +256,47 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
           </p>
         </div>
 
-        <button
-          onClick={onOpenNewSale}
-          className="inline-flex items-center gap-1.5 self-start rounded-xl bg-brand-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-brand-700 sm:self-auto"
-        >
-          <Plus className="h-4 w-4" />
-          Nueva Venta / Lote Cliente
-        </button>
+        <div className="flex shrink-0 flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => setQrModalOpen(true)}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+          >
+            <QrCode className="h-4 w-4" />
+            Mi QR de Cobro
+          </button>
+          <button
+            onClick={onOpenNewSale}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl bg-brand-600 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-brand-700"
+          >
+            <Plus className="h-4 w-4" />
+            Nueva Venta / Lote
+          </button>
+        </div>
+      </div>
+
+      {/* Sub-view Switcher: Operaciones | Clientes (CRM) | Arqueo de Caja */}
+      <div className="inline-flex flex-wrap items-center rounded-xl border border-slate-200 bg-slate-100 p-1">
+        {(
+          [
+            ['operaciones', `Operaciones (${state.sales.length})`],
+            ['clientes', `Clientes (${clientProfiles.length})`],
+            ['arqueo', 'Arqueo de Caja (2 Usuarios)'],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setSubTab(id)}
+            className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+              subTab === id
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       {/* KPI Strip */}
@@ -202,6 +337,184 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
         </div>
       </div>
 
+      {subTab === 'clientes' ? (
+        <div className="space-y-3">
+          {clientProfiles.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-14 text-center text-xs text-slate-500">
+              <Users className="mx-auto mb-2 h-8 w-8 text-slate-300" />
+              Aún no hay clientes registrados en Ventas y Abonos.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {clientProfiles.map((c) => {
+                const cleanDigits = c.telefono.replace(/\D/g, '');
+                const phonePrefix =
+                  cleanDigits.length === 8
+                    ? `591${cleanDigits}`
+                    : cleanDigits.length > 8
+                      ? cleanDigits
+                      : '';
+                const waUrl = `https://wa.me/${phonePrefix}?text=${encodeURIComponent(
+                  `Hola ${c.nombre}, ¿cómo estás? Te saludo de Cajas Amazon CBB.${c.deudaActual > 0 ? ` Te recuerdo tu saldo acumulado de ${formatBs(c.deudaActual)}.` : ''}`
+                )}`;
+                const reliability =
+                  c.deudaActual === 0
+                    ? { label: 'Puntual (100% al día)', cls: 'bg-emerald-100 text-emerald-800' }
+                    : c.tieneAtraso
+                      ? { label: 'Con atraso', cls: 'bg-rose-100 text-rose-800' }
+                      : { label: 'Saldo activo al día', cls: 'bg-amber-100 text-amber-900' };
+
+                return (
+                  <div
+                    key={c.key}
+                    className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-extrabold text-slate-900">{c.nombre}</p>
+                          <p className="text-[11px] text-slate-500">
+                            {c.telefono || 'Sin WhatsApp'} • Última compra: {c.ultimaFecha}
+                          </p>
+                        </div>
+                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${reliability.cls}`}>
+                          {reliability.label}
+                        </span>
+                      </div>
+
+                      <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-2.5 text-center text-xs">
+                        <div>
+                          <span className="block text-[10px] text-slate-400">Compras</span>
+                          <strong className="text-slate-800">{c.comprasCount}</strong>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] text-slate-400">Histórico</span>
+                          <strong className="text-slate-900">{formatBsCompact(c.totalComprado)}</strong>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] text-amber-700">Deuda Hoy</span>
+                          <strong className={c.deudaActual > 0 ? 'text-amber-700' : 'text-emerald-700'}>
+                            {formatBsCompact(c.deudaActual)}
+                          </strong>
+                        </div>
+                      </div>
+
+                      <div className="mt-2.5 space-y-1">
+                        {c.sales.slice(0, 4).map((s) => (
+                          <div
+                            key={s.id}
+                            className="flex items-center justify-between rounded-lg bg-slate-50/80 px-2.5 py-1.5 text-[11px]"
+                          >
+                            <span className="font-mono font-bold text-slate-700">
+                              {s.id} ({s.fecha})
+                            </span>
+                            <span className="font-semibold text-slate-600">
+                              {s.saldoPendiente > 0 ? (
+                                <span className="text-amber-700">Debe {formatBsCompact(s.saldoPendiente)}</span>
+                              ) : (
+                                <span className="text-emerald-700">Pagado</span>
+                              )}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="mt-3 flex items-center justify-end gap-1.5 border-t border-slate-100 pt-2.5">
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
+                      </a>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : subTab === 'arqueo' ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <span className="text-[11px] font-bold uppercase text-slate-500">Total Abonos</span>
+              <p className="mt-1.5 text-2xl font-extrabold text-slate-900">
+                {formatBs(arqueo.totalGeneral)}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 shadow-sm">
+              <span className="text-[11px] font-bold uppercase text-emerald-700">Efectivo (En mano)</span>
+              <p className="mt-1.5 text-2xl font-extrabold text-emerald-800">
+                {formatBs(arqueo.byMethod.Efectivo)}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-brand-200 bg-brand-50/40 p-4 shadow-sm">
+              <span className="text-[11px] font-bold uppercase text-brand-700">Cobrado por QR</span>
+              <p className="mt-1.5 text-2xl font-extrabold text-brand-800">
+                {formatBs(arqueo.byMethod.QR)}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 shadow-sm">
+              <span className="text-[11px] font-bold uppercase text-indigo-700">Transferencia</span>
+              <p className="mt-1.5 text-2xl font-extrabold text-indigo-800">
+                {formatBs(arqueo.byMethod.Transferencia)}
+              </p>
+            </div>
+          </div>
+
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="border-b border-slate-200 px-5 py-3.5">
+              <h2 className="text-sm font-bold text-slate-900">
+                Cuadre de Caja por Usuario (¿Quién cobró el efectivo y a quién entró el QR?)
+              </h2>
+            </div>
+            {arqueo.collectors.length === 0 ? (
+              <p className="p-6 text-center text-xs text-slate-400">
+                Aún no hay pagos registrados para arquear.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase text-slate-500">
+                      <th className="px-5 py-3">Cobrado por</th>
+                      <th className="px-4 py-3 text-center">Cant. Pagos</th>
+                      <th className="px-4 py-3 text-right">Efectivo</th>
+                      <th className="px-4 py-3 text-right">QR</th>
+                      <th className="px-4 py-3 text-right">Transferencia</th>
+                      <th className="px-5 py-3 text-right">Total Cobrado</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {arqueo.collectors.map((row) => (
+                      <tr key={row.usuario} className="hover:bg-slate-50">
+                        <td className="px-5 py-3 font-bold text-slate-900">{row.usuario}</td>
+                        <td className="px-4 py-3 text-center text-slate-600">{row.pagosCount}</td>
+                        <td className="px-4 py-3 text-right font-semibold text-emerald-700">
+                          {formatBs(row.Efectivo)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-semibold text-brand-700">
+                          {formatBs(row.QR)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-semibold text-indigo-700">
+                          {formatBs(row.Transferencia)}
+                        </td>
+                        <td className="px-5 py-3 text-right font-extrabold text-slate-900">
+                          {formatBs(row.total)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+      <>
       {/* Minimalist Segmented Filter Bar */}
       <div className="inline-flex max-w-full items-center rounded-xl border border-slate-200/90 bg-slate-100/80 p-1">
         {(['ALL', 'Pago Parcial', 'Sin Abonos', 'Pagado 100%'] as const).map((st) => (
@@ -643,7 +956,12 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                                                 </span>
                                               </td>
                                               <td className="px-2 py-2 text-slate-500">
-                                                {ab.nota || '—'}
+                                                <div>{ab.nota || '—'}</div>
+                                                {ab.cobradoPor && (
+                                                  <span className="text-[10px] font-semibold text-indigo-600">
+                                                    Cobró: {ab.cobradoPor}
+                                                  </span>
+                                                )}
                                               </td>
                                               <td className="whitespace-nowrap px-2 py-2 text-right font-bold text-emerald-700">
                                                 {formatBs(ab.montoBs)}
@@ -754,10 +1072,13 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
           </div>
         )}
       </div>
+      </>
+      )}
 
       <AddPaymentModal sale={paymentTargetSale} onClose={() => setPaymentTargetSale(null)} />
       <EditSaleModal sale={editingSale} onClose={() => setEditingSale(null)} />
       <ReceiptModal sale={receiptSale} onClose={() => setReceiptSale(null)} />
+      <PaymentQrModal open={qrModalOpen} onClose={() => setQrModalOpen(false)} />
     </div>
   );
 };

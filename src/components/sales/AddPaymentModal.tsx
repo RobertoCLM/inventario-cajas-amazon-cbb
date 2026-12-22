@@ -15,11 +15,12 @@ interface AddPaymentModalProps {
 }
 
 export const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ sale, onClose }) => {
-  const { addPaymentToSale, pushToast, setActiveTab } = useInventory();
+  const { addPaymentToSale, pushToast, setActiveTab, getDefaultCollectorName } = useInventory();
   const [fecha, setFecha] = useState(() => new Date().toISOString().slice(0, 10));
   const [montoBs, setMontoBs] = useState(0);
   const [metodo, setMetodo] = useState<PaymentMethod>('QR');
   const [nota, setNota] = useState('');
+  const [cobradoPor, setCobradoPor] = useState('');
   const [nextDueDate, setNextDueDate] = useState('');
   const [scanningReceipt, setScanningReceipt] = useState(false);
 
@@ -29,8 +30,9 @@ export const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ sale, onClose 
     setMontoBs(round2(sale.saldoPendiente));
     setMetodo('QR');
     setNota(`Pago #${sale.abonos.length + 1}`);
+    setCobradoPor(getDefaultCollectorName());
     setNextDueDate(sale.fechaProximoPago ?? '');
-  }, [sale]);
+  }, [getDefaultCollectorName, sale]);
 
   if (!sale) return null;
 
@@ -84,6 +86,7 @@ export const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ sale, onClose 
         montoBs: round2(montoBs),
         metodo,
         nota: nota.trim() || `Pago #${paymentNumber} (${metodo})`,
+        cobradoPor: cobradoPor.trim() || getDefaultCollectorName(),
       },
       remainingAfter > 0 ? nextDueDate : ''
     );
@@ -208,17 +211,31 @@ export const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ sale, onClose 
             </div>
           )}
 
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
-              Referencia / Nota
-            </label>
-            <input
-              type="text"
-              value={nota}
-              onChange={(e) => setNota(e.target.value)}
-              placeholder={`Ej. Pago #${paymentNumber} por QR`}
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-            />
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Cobrado por (Usuario)
+              </label>
+              <input
+                type="text"
+                value={cobradoPor}
+                onChange={(e) => setCobradoPor(e.target.value)}
+                placeholder="Ej. Roberto / Goldien"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Referencia / Nota
+              </label>
+              <input
+                type="text"
+                value={nota}
+                onChange={(e) => setNota(e.target.value)}
+                placeholder={`Ej. Pago #${paymentNumber}`}
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+            </div>
           </div>
 
           <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600">

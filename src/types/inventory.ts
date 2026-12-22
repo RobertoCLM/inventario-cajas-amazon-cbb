@@ -30,6 +30,7 @@ export interface Box {
   estadoLote: 'Activa' | 'Planificada' | 'Liquidada';
   notas: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface Product {
@@ -54,8 +55,11 @@ export interface Product {
   fechaPagoParcial?: string; // YYYY-MM-DD fecha del pago parcial (por defecto hoy, editable)
   montoSena?: number; // Monto de seña / adelanto si está en "Reservado" sin venta vinculada
   fechaSena?: string; // YYYY-MM-DD fecha de la seña de reserva (por defecto hoy, editable)
+  publicado?: boolean; // Si ya fue publicado en Facebook Marketplace / WhatsApp / TikTok
+  fechaPublicacion?: string; // YYYY-MM-DD fecha de publicación
   ventaId?: string | null; // FK to Sale (Ventas_y_Abonos)
   notas?: string;
+  updatedAt?: string;
 }
 
 export interface SaleItem {
@@ -74,6 +78,7 @@ export interface PaymentRecord {
   montoBs: number;
   metodo: PaymentMethod;
   nota: string;
+  cobradoPor?: string; // Nombre o correo de quien recibió el dinero (Roberto / Goldien)
 }
 
 export type SaleType = 'articulos' | 'lote_libre';
@@ -96,6 +101,19 @@ export interface Sale {
   estadoPago: SalePaymentStatus;
   abonos: PaymentRecord[];
   notas: string;
+  updatedAt?: string;
+}
+
+export interface SavedPaymentQr {
+  id: string; // 'qr-1' | 'qr-2'
+  label: string; // Ej. "QR Banco Roberto" | "QR Banco Socio"
+  photoKey: string; // Stored in IndexedDB & synced to Drive under QR_COBRO/
+}
+
+export interface DeletedRegistry {
+  boxes: string[];
+  products: string[];
+  sales: string[];
 }
 
 export interface AuditEntry {
@@ -113,6 +131,8 @@ export interface CloudSyncConfig {
   driveFolderId: string;
   driveRootFolderName: string;
   whatsappNumber?: string; // Ej. 59170712345 para Catálogo Público
+  activeCollectorName?: string; // Nombre por defecto en "Cobrado por" (si no hay sesión Google)
+  paymentQrs?: SavedPaymentQr[]; // Hasta 2 QRs de cobro guardados para compartir por WhatsApp
   autoSyncDrive: boolean;
   autoCompressImages: boolean;
   maxImageDimensionPx: number;
@@ -131,6 +151,7 @@ export interface AppState {
   sales: Sale[];
   auditLogs: AuditEntry[];
   cloudConfig: CloudSyncConfig;
+  deletedIds?: DeletedRegistry;
   seededSamplesLoaded: boolean;
 }
 

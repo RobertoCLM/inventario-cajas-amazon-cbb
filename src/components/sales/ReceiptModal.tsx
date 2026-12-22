@@ -4,11 +4,13 @@ import {
   FileText,
   Image as ImageIcon,
   Loader2,
+  QrCode,
   Receipt,
   Share2,
   X,
 } from 'lucide-react';
 import { Sale } from '../../types/inventory';
+import { useInventory } from '../../context/InventoryContext';
 import { downloadBlobLocally } from '../../services/pdf/pdfService';
 import {
   generateSaleReceiptPdf,
@@ -21,10 +23,15 @@ interface ReceiptModalProps {
 }
 
 export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, onClose }) => {
+  const { state, photos } = useInventory();
   const [pngUrl, setPngUrl] = useState<string>('');
   const [pngBlob, setPngBlob] = useState<Blob | null>(null);
   const [pngName, setPngName] = useState<string>('');
   const [loading, setLoading] = useState(false);
+
+  const primaryQr = (state.cloudConfig.paymentQrs ?? [])
+    .map((q) => ({ ...q, photo: photos.get(q.photoKey) }))
+    .find((q) => Boolean(q.photo));
 
   useEffect(() => {
     if (!sale) return;
@@ -73,6 +80,25 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, onClose }) => 
     downloadBlobLocally(blob, fileName);
   };
 
+  const handleShareQr = async () => {
+    if (!primaryQr?.photo) return;
+    const blob = await (await fetch(primaryQr.photo.dataUrl)).blob();
+    const fileName = `${primaryQr.label.replace(/\s+/g, '_')}.jpg`;
+    const file = new File([blob], fileName, { type: blob.type || 'image/jpeg' });
+    const nav = navigator as Navigator & {
+      canShare?: (data: { files?: File[] }) => boolean;
+    };
+    if (nav.share && nav.canShare?.({ files: [file] })) {
+      try {
+        await nav.share({ title: primaryQr.label, files: [file] });
+        return;
+      } catch {
+        // fallback to download
+      }
+    }
+    downloadBlobLocally(blob, fileName);
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
       <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
@@ -115,6 +141,16 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, onClose }) => 
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-white px-5 py-3.5">
+          {primaryQr?.photo && (
+            <button
+              type="button"
+              onClick={handleShareQr}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+            >
+              <QrCode className="h-3.5 w-3.5" />
+              Enviar QR Pago
+            </button>
+          )}
           <button
             type="button"
             disabled={!pngBlob}

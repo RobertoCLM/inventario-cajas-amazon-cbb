@@ -20,6 +20,7 @@ import {
   round2,
   syncProductsAndSales,
 } from '../utils/businessRules';
+import { mergeAppStates } from '../utils/stateMerge';
 import { compressImageBlob, CompressedImageResult } from '../utils/imageCompressor';
 import { LocalStorageDataRepository } from '../services/storage/localStorageRepo';
 import { buildCanonicalPhotoKey, IndexedDbPhotoStorage } from '../services/storage/indexedDbPhotos';
@@ -95,12 +96,18 @@ interface InventoryContextValue {
   // Product actions
   saveProduct: (product: Product) => void;
   deleteProduct: (productId: string) => void;
+  applyBulkDiscount: (productIds: string[], discountPercent: number) => void;
   uploadProductPhoto: (
     boxCode: string,
     productCode: string,
     file: File
   ) => Promise<{ record: StoredPhotoRecord; stats: CompressedImageResult }>;
   removeProductPhoto: (productId: string) => Promise<void>;
+
+  // Saved Bank Payment QRs (up to 2: Roberto / Socio)
+  savePaymentQr: (slotId: string, label: string, file: File) => Promise<void>;
+  deletePaymentQr: (slotId: string) => Promise<void>;
+  getDefaultCollectorName: () => string;
 
   // Sales & Payments (Ventas_y_Abonos) actions
   createSale: (payload: {
@@ -123,7 +130,13 @@ interface InventoryContextValue {
     }>;
     totalVenta: number;
     entregado: boolean;
-    abonoInicial?: { montoBs: number; metodo: PaymentMethod; nota: string; fecha?: string };
+    abonoInicial?: {
+      montoBs: number;
+      metodo: PaymentMethod;
+      nota: string;
+      fecha?: string;
+      cobradoPor?: string;
+    };
     notas: string;
   }) => Sale;
   updateSale: (
@@ -239,6 +252,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const hydratedRef = useRef(false);
   const suppressAutoSaveRef = useRef(false);
   const lastSavedSignatureRef = useRef('');
+  const lastRemoteModifiedRef = useRef<string>('');
   const stateRef = useRef<AppState>(state);
   stateRef.current = state;
   const photosRef = useRef<Map<string, StoredPhotoRecord>>(photos);
@@ -456,7 +470,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     });
   }, [state]);
 
-  // Automatic debounced save to Google Drive whenever data changes while connected
+  // Automatic debounced save to Google Drive with smart 2-user merge before writing
   useEffect(() => {
     if (!hydratedRef.current) return;
     if (!googleSession || !googleSession.respaldosFolderId) return;
@@ -467,6 +481,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       boxes: state.boxes,
       products: state.products,
       sales: state.sales,
+      paymentQrs: state.cloudConfig.paymentQrs ?? [],
     });
 
     if (suppressAutoSaveRef.current) {
@@ -481,7 +496,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const timer = window.setTimeout(async () => {
       try {
         const nowIso = new Date().toISOString();
-        const snapshotToSave: AppState = {
+        let stateToSave: AppState = {
           ...stateRef.current,
           updatedAt: nowIso,
           updatedBy: googleSession.user.email,
@@ -491,12 +506,52 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             lastSyncedByEmail: googleSession.user.email,
           },
         };
-        await saveAppStateToDrive(
+
+        // Smart 2-user protection: check if remote Drive file changed since our last sync and merge safely
+        const remote = await loadAppStateFromDrive(
+          googleSession.accessToken,
+          googleSession.respaldosFolderId!
+        );
+        if (
+          remote &&
+          remote.modifiedTime &&
+          lastRemoteModifiedRef.current &&
+          remote.modifiedTime !== lastRemoteModifiedRef.current
+        ) {
+          const parsedRemote = JSON.parse(remote.jsonText) as AppState;
+          const { merged, hadRemoteChanges } = mergeAppStates(stateToSave, parsedRemote);
+          stateToSave = {
+            ...merged,
+            updatedAt: nowIso,
+            updatedBy: googleSession.user.email,
+          };
+          if (hadRemoteChanges) {
+            suppressAutoSaveRef.current = true;
+            setState(stateToSave);
+            pushToast({
+              type: 'info',
+              title: 'Cambios combinados automáticamente con Drive',
+              detail: parsedRemote.updatedBy
+                ? `Se integraron cambios recientes de ${parsedRemote.updatedBy} sin sobrescribir.`
+                : 'Se integraron cambios recientes del otro dispositivo.',
+            });
+          }
+        }
+
+        const uploadedFile = await saveAppStateToDrive(
           googleSession.accessToken,
           googleSession.respaldosFolderId!,
-          snapshotToSave
+          stateToSave
         );
-        lastSavedSignatureRef.current = dataSignature;
+        if (uploadedFile.modifiedTime) {
+          lastRemoteModifiedRef.current = uploadedFile.modifiedTime;
+        }
+        lastSavedSignatureRef.current = JSON.stringify({
+          boxes: stateToSave.boxes,
+          products: stateToSave.products,
+          sales: stateToSave.sales,
+          paymentQrs: stateToSave.cloudConfig.paymentQrs ?? [],
+        });
         setDriveAutoSyncStatus('synced');
       } catch (err) {
         console.error('Auto-guardado en Drive falló:', err);
@@ -505,16 +560,25 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }, 2400);
 
     return () => window.clearTimeout(timer);
-  }, [googleSession, state.boxes, state.cloudConfig.autoSyncDrive, state.products, state.sales]);
+  }, [
+    googleSession,
+    pushToast,
+    state.boxes,
+    state.cloudConfig.autoSyncDrive,
+    state.cloudConfig.paymentQrs,
+    state.products,
+    state.sales,
+  ]);
 
   const saveBox = useCallback(
     (box: Box) => {
+      const stamped: Box = { ...box, updatedAt: new Date().toISOString() };
       setState((prev) => {
-        const exists = prev.boxes.some((b) => b.id === box.id);
+        const exists = prev.boxes.some((b) => b.id === stamped.id);
         const nextBoxes = exists
-          ? prev.boxes.map((b) => (b.id === box.id ? box : b))
-          : [...prev.boxes, box];
-        return { ...prev, boxes: nextBoxes };
+          ? prev.boxes.map((b) => (b.id === stamped.id ? stamped : b))
+          : [...prev.boxes, stamped];
+        return { ...prev, boxes: nextBoxes, updatedAt: stamped.updatedAt };
       });
       pushToast({
         type: 'success',
@@ -549,9 +613,17 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }
         return {
           ...prev,
+          updatedAt: new Date().toISOString(),
           boxes: prev.boxes.filter((b) => b.id !== boxId),
           products: prev.products.filter((p) => p.boxId !== boxId),
           sales: nextSales,
+          deletedIds: {
+            boxes: Array.from(new Set([...(prev.deletedIds?.boxes ?? []), boxId])),
+            products: Array.from(
+              new Set([...(prev.deletedIds?.products ?? []), ...Array.from(removedProductIds)])
+            ),
+            sales: prev.deletedIds?.sales ?? [],
+          },
         };
       });
       setSelectedBoxId((curr) => (curr === boxId ? 'ALL' : curr));
@@ -565,7 +637,11 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         const linkedSale = rawProduct.ventaId
           ? prev.sales.find((s) => s.id === rawProduct.ventaId)
           : undefined;
-        const { product, autoFixedReason } = enforceProductBusinessRules(rawProduct, linkedSale);
+        const nowIso = new Date().toISOString();
+        const { product, autoFixedReason } = enforceProductBusinessRules(
+          { ...rawProduct, updatedAt: nowIso },
+          linkedSale
+        );
 
         const exists = prev.products.some((p) => p.id === product.id);
         const nextProducts = exists
@@ -576,7 +652,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           ? [
               {
                 id: createId('aud'),
-                timestamp: new Date().toISOString(),
+                timestamp: nowIso,
                 tipo: 'correccion_estado' as const,
                 mensaje: autoFixedReason,
               },
@@ -594,9 +670,38 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
         return {
           ...prev,
+          updatedAt: nowIso,
           products: nextProducts,
           auditLogs: nextAuditLogs,
         };
+      });
+    },
+    [pushToast]
+  );
+
+  const applyBulkDiscount = useCallback(
+    (productIds: string[], discountPercent: number) => {
+      if (productIds.length === 0) return;
+      const idSet = new Set(productIds);
+      const factor = Math.max(0.1, 1 - discountPercent / 100);
+      const nowIso = new Date().toISOString();
+      setState((prev) => ({
+        ...prev,
+        updatedAt: nowIso,
+        products: prev.products.map((p) => {
+          if (!idSet.has(p.id) || p.estado !== 'Disponible') return p;
+          const nextFinal = Math.max(5, Math.round(p.precioFinal * factor));
+          return {
+            ...p,
+            precioFinal: nextFinal,
+            updatedAt: nowIso,
+          };
+        }),
+      }));
+      pushToast({
+        type: 'success',
+        title: `Descuento -${discountPercent}% aplicado a ${productIds.length} ítems`,
+        detail: 'Precios finales actualizados para acelerar la liquidación.',
       });
     },
     [pushToast]
@@ -616,12 +721,100 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }
         return {
           ...prev,
+          updatedAt: new Date().toISOString(),
           products: prev.products.filter((p) => p.id !== productId),
+          deletedIds: {
+            boxes: prev.deletedIds?.boxes ?? [],
+            products: Array.from(new Set([...(prev.deletedIds?.products ?? []), productId])),
+            sales: prev.deletedIds?.sales ?? [],
+          },
         };
       });
     },
     [pushToast]
   );
+
+  const getDefaultCollectorName = useCallback((): string => {
+    if (googleSession?.user?.name) {
+      return googleSession.user.name.split(' ')[0];
+    }
+    if (googleSession?.user?.email) {
+      return googleSession.user.email.split('@')[0];
+    }
+    if (stateRef.current.cloudConfig.activeCollectorName?.trim()) {
+      return stateRef.current.cloudConfig.activeCollectorName.trim();
+    }
+    return 'Principal';
+  }, [googleSession]);
+
+  const savePaymentQr = useCallback(
+    async (slotId: string, label: string, file: File) => {
+      const stats = await compressImageBlob(file, {
+        maxDimension: 900,
+        quality: 0.9,
+        preferWebP: false, // Keep sharp JPEG for QR bank scanners
+      });
+      const key = buildCanonicalPhotoKey('QR_COBRO', slotId);
+      const record: StoredPhotoRecord = {
+        key,
+        boxCode: 'QR_COBRO',
+        productCode: slotId,
+        fileName: `${slotId}.jpg`,
+        dataUrl: stats.dataUrl,
+        sizeBytes: stats.compressedSizeBytes,
+        width: stats.width,
+        height: stats.height,
+        updatedAt: new Date().toISOString(),
+      };
+      await photoStorage.savePhoto(record);
+      setPhotos((prev) => {
+        const next = new Map(prev);
+        next.set(key, record);
+        return next;
+      });
+      if (
+        googleSession?.fotosFolderId &&
+        Date.now() < googleSession.expiresAt
+      ) {
+        uploadSinglePhotoToDrive(googleSession.accessToken, googleSession.fotosFolderId, record).catch(
+          () => {}
+        );
+      }
+      setState((prev) => {
+        const existing = prev.cloudConfig.paymentQrs ?? [];
+        const nextQrs = existing.some((q) => q.id === slotId)
+          ? existing.map((q) => (q.id === slotId ? { id: slotId, label: label.trim() || 'QR Cobro', photoKey: key } : q))
+          : [...existing, { id: slotId, label: label.trim() || 'QR Cobro', photoKey: key }];
+        return {
+          ...prev,
+          cloudConfig: { ...prev.cloudConfig, paymentQrs: nextQrs },
+        };
+      });
+      pushToast({
+        type: 'success',
+        title: `QR de cobro "${label || slotId}" guardado`,
+        detail: 'Listo para compartir por WhatsApp en 1 toque.',
+      });
+    },
+    [googleSession, pushToast]
+  );
+
+  const deletePaymentQr = useCallback(async (slotId: string) => {
+    const key = buildCanonicalPhotoKey('QR_COBRO', slotId);
+    await photoStorage.deletePhoto(key);
+    setPhotos((prev) => {
+      const next = new Map(prev);
+      next.delete(key);
+      return next;
+    });
+    setState((prev) => ({
+      ...prev,
+      cloudConfig: {
+        ...prev.cloudConfig,
+        paymentQrs: (prev.cloudConfig.paymentQrs ?? []).filter((q) => q.id !== slotId),
+      },
+    }));
+  }, []);
 
   const uploadProductPhoto = useCallback(
     async (boxCode: string, productCode: string, file: File) => {
@@ -712,20 +905,18 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }>;
       totalVenta: number;
       entregado: boolean;
-      abonoInicial?: { montoBs: number; metodo: PaymentMethod; nota: string; fecha?: string };
+      abonoInicial?: {
+        montoBs: number;
+        metodo: PaymentMethod;
+        nota: string;
+        fecha?: string;
+        cobradoPor?: string;
+      };
       notas: string;
     }): Sale => {
+      const nowIso = new Date().toISOString();
       const isLoteLibre = payload.tipoVenta === 'lote_libre' || payload.items.length === 0;
-      const hasCustomAllocated =
-        !isLoteLibre && payload.items.every((i) => typeof i.precioAcordado === 'number');
-      const allocatedItems: SaleItem[] = isLoteLibre
-        ? []
-        : hasCustomAllocated
-          ? payload.items.map((i) => ({
-              ...i,
-              precioAcordado: round2(i.precioAcordado ?? i.precioLista),
-            }))
-          : allocateComboPrices(payload.items, payload.totalVenta);
+      const collector = payload.abonoInicial?.cobradoPor?.trim() || getDefaultCollectorName();
 
       const abonos: PaymentRecord[] =
         payload.abonoInicial && payload.abonoInicial.montoBs > 0
@@ -736,15 +927,58 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 montoBs: round2(payload.abonoInicial.montoBs),
                 metodo: payload.abonoInicial.metodo,
                 nota: payload.abonoInicial.nota || 'Pago #1 (Inicial)',
+                cobradoPor: collector,
               },
             ]
           : [];
 
       const prefix = isLoteLibre ? 'LOT' : 'VTA';
-      const existingCount = state.sales.length + 1;
+      const existingCount = stateRef.current.sales.length + 1;
       const saleNum = String(existingCount).padStart(4, '0');
+      const saleId = `${prefix}-${saleNum}`;
+
+      // Handle partial pack sales (Cant. > 1 where user sells fewer units than total stock)
+      let splitProductsToAdd: Product[] = [];
+      const qtyReductions = new Map<string, number>();
+
+      const resolvedInputItems = isLoteLibre
+        ? []
+        : payload.items.map((it) => {
+            const orig = stateRef.current.products.find((p) => p.id === it.productId);
+            if (orig && orig.cantidad > 1 && it.cantidad > 0 && it.cantidad < orig.cantidad) {
+              const splitId = createId('prod');
+              const splitCode = `${orig.codigo}-U${it.cantidad}`;
+              qtyReductions.set(orig.id, orig.cantidad - it.cantidad);
+              splitProductsToAdd.push({
+                ...orig,
+                id: splitId,
+                codigo: splitCode,
+                cantidad: it.cantidad,
+                ventaId: saleId,
+                updatedAt: nowIso,
+              });
+              return {
+                ...it,
+                productId: splitId,
+                codigo: splitCode,
+              };
+            }
+            return it;
+          });
+
+      const hasCustomAllocated =
+        !isLoteLibre && resolvedInputItems.every((i) => typeof i.precioAcordado === 'number');
+      const allocatedItems: SaleItem[] = isLoteLibre
+        ? []
+        : hasCustomAllocated
+          ? resolvedInputItems.map((i) => ({
+              ...i,
+              precioAcordado: round2(i.precioAcordado ?? i.precioLista),
+            }))
+          : allocateComboPrices(resolvedInputItems, payload.totalVenta);
+
       const newSale = recalculateSale({
-        id: `${prefix}-${saleNum}`,
+        id: saleId,
         tipoVenta: isLoteLibre ? 'lote_libre' : 'articulos',
         boxId: isLoteLibre ? payload.boxId ?? null : allocatedItems[0]?.boxId ?? null,
         loteDescripcion: isLoteLibre
@@ -764,12 +998,33 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         estadoPago: 'Sin Abonos',
         abonos,
         notas: payload.notas.trim(),
+        updatedAt: nowIso,
       });
 
       setState((prev) => {
-        const synced = syncProductsAndSales(prev.products, [newSale, ...prev.sales]);
+        const updatedBaseProducts = prev.products.map((p) => {
+          if (qtyReductions.has(p.id)) {
+            return {
+              ...p,
+              cantidad: qtyReductions.get(p.id)!,
+              estado: 'Disponible' as const,
+              ventaId: null,
+              updatedAt: nowIso,
+            };
+          }
+          if (allocatedItems.some((ai) => ai.productId === p.id)) {
+            return { ...p, updatedAt: nowIso };
+          }
+          return p;
+        });
+
+        const synced = syncProductsAndSales(
+          [...splitProductsToAdd, ...updatedBaseProducts],
+          [newSale, ...prev.sales]
+        );
         return {
           ...prev,
+          updatedAt: nowIso,
           products: synced.products,
           sales: synced.sales,
         };
@@ -779,13 +1034,15 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         type: 'success',
         title: isLoteLibre
           ? `Lote ${newSale.id} registrado para ${newSale.cliente}`
-          : `Venta ${newSale.id} registrada (${allocatedItems.length} ítem${allocatedItems.length > 1 ? 's' : ''})`,
+          : splitProductsToAdd.length > 0
+            ? `Venta ${newSale.id} registrada (stock descontado automáticamente)`
+            : `Venta ${newSale.id} registrada (${allocatedItems.length} ítem${allocatedItems.length > 1 ? 's' : ''})`,
         detail: `Total: ${formatBsCompact(newSale.totalVenta)} • Pagado: ${formatBsCompact(newSale.totalPagado)} • Saldo: ${formatBsCompact(newSale.saldoPendiente)}`,
       });
 
       return newSale;
     },
-    [pushToast, state.sales.length]
+    [getDefaultCollectorName, pushToast]
   );
 
   const updateSale = useCallback(
@@ -892,10 +1149,12 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             ...payment,
             id: createId('abn'),
             montoBs: round2(Math.max(0, payment.montoBs)),
+            cobradoPor: payment.cobradoPor?.trim() || getDefaultCollectorName(),
           };
           const updated = recalculateSale({
             ...s,
             abonos: [...s.abonos, record],
+            updatedAt: new Date().toISOString(),
             fechaProximoPago:
               nextFechaProximoPago !== undefined
                 ? nextFechaProximoPago.trim() || undefined
@@ -942,12 +1201,14 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                   montoBs: round2(Math.max(0, Number(payment.montoBs) || 0)),
                   metodo: payment.metodo,
                   nota: payment.nota.trim(),
+                  cobradoPor: payment.cobradoPor?.trim() || a.cobradoPor || getDefaultCollectorName(),
                 }
               : a
           );
           const updated = recalculateSale({
             ...s,
             abonos: nextAbonos,
+            updatedAt: new Date().toISOString(),
           });
           if (updated.estadoPago === 'Pagado 100%') {
             updated.fechaProximoPago = undefined;
@@ -1034,8 +1295,14 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         const synced = syncProductsAndSales(releasedProducts, nextSales);
         return {
           ...prev,
+          updatedAt: new Date().toISOString(),
           products: synced.products,
           sales: synced.sales,
+          deletedIds: {
+            boxes: prev.deletedIds?.boxes ?? [],
+            products: prev.deletedIds?.products ?? [],
+            sales: Array.from(new Set([...(prev.deletedIds?.sales ?? []), saleId])),
+          },
         };
       });
       pushToast({
@@ -1219,22 +1486,20 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const remote = await loadAppStateFromDrive(session.accessToken, session.respaldosFolderId);
       let dataUpdated = false;
       if (remote) {
+        if (remote.modifiedTime) lastRemoteModifiedRef.current = remote.modifiedTime;
         const parsed = JSON.parse(remote.jsonText) as AppState;
-        const synced = syncProductsAndSales(parsed.products ?? [], parsed.sales ?? []);
+        const { merged } = mergeAppStates(stateRef.current, parsed);
         suppressAutoSaveRef.current = true;
         const nowIso = new Date().toISOString();
         setState((prev) => ({
-          ...EMPTY_APP_STATE,
-          ...parsed,
+          ...merged,
           updatedAt: parsed.updatedAt || remote.modifiedTime || nowIso,
           cloudConfig: {
-            ...prev.cloudConfig,
+            ...merged.cloudConfig,
             spreadsheetId: parsed.cloudConfig?.spreadsheetId || prev.cloudConfig.spreadsheetId,
             lastCloudSyncAt: nowIso,
             lastSyncedByEmail: parsed.updatedBy || prev.cloudConfig.lastSyncedByEmail,
           },
-          products: synced.products,
-          sales: synced.sales,
         }));
         dataUpdated = true;
       }
@@ -1286,43 +1551,25 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           const localTime = Date.parse(localState.updatedAt || localState.cloudConfig.lastLocalSaveAt || '0') || 0;
 
           if (remote) {
+            if (remote.modifiedTime) lastRemoteModifiedRef.current = remote.modifiedTime;
             const parsed = JSON.parse(remote.jsonText) as AppState;
-            const remoteTime =
-              Date.parse(parsed.updatedAt || remote.modifiedTime || '0') || Date.now();
-            const shouldLoadRemote =
-              localState.products.length === 0 || remoteTime >= localTime;
-
-            if (shouldLoadRemote) {
-              const synced = syncProductsAndSales(parsed.products ?? [], parsed.sales ?? []);
-              suppressAutoSaveRef.current = true;
-              const nowIso = new Date().toISOString();
-              setState((prev) => ({
-                ...EMPTY_APP_STATE,
-                ...parsed,
-                updatedAt: parsed.updatedAt || remote.modifiedTime || nowIso,
-                cloudConfig: {
-                  ...prev.cloudConfig,
-                  provider: 'google_workspace',
-                  googleClientId: clientId,
-                  driveFolderId: session.rootFolderId ?? prev.cloudConfig.driveFolderId,
-                  spreadsheetId: parsed.cloudConfig?.spreadsheetId || prev.cloudConfig.spreadsheetId,
-                  lastCloudSyncAt: nowIso,
-                  lastSyncedByEmail: parsed.updatedBy || session.user.email,
-                },
-                products: synced.products,
-                sales: synced.sales,
-              }));
-              syncNote = `Datos descargados desde Drive (${synced.products.length} ítems, ${synced.sales.length} ventas).`;
-            } else {
-              // Local has newer edits -> push them up
-              const nowIso = new Date().toISOString();
-              await saveAppStateToDrive(session.accessToken, session.respaldosFolderId, {
-                ...localState,
-                updatedAt: nowIso,
-                updatedBy: session.user.email,
-              });
-              syncNote = 'Tus cambios locales más recientes se guardaron en Drive.';
-            }
+            const { merged } = mergeAppStates(localState, parsed);
+            suppressAutoSaveRef.current = true;
+            const nowIso = new Date().toISOString();
+            setState((prev) => ({
+              ...merged,
+              updatedAt: parsed.updatedAt || remote.modifiedTime || nowIso,
+              cloudConfig: {
+                ...merged.cloudConfig,
+                provider: 'google_workspace',
+                googleClientId: clientId,
+                driveFolderId: session.rootFolderId ?? prev.cloudConfig.driveFolderId,
+                spreadsheetId: parsed.cloudConfig?.spreadsheetId || prev.cloudConfig.spreadsheetId,
+                lastCloudSyncAt: nowIso,
+                lastSyncedByEmail: parsed.updatedBy || session.user.email,
+              },
+            }));
+            syncNote = `Datos combinados con Drive (${merged.products.length} ítems, ${merged.sales.length} ventas).`;
           } else {
             // First time connecting -> create initial cloud database file in Drive
             const nowIso = new Date().toISOString();
@@ -1760,8 +2007,12 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       deleteBox,
       saveProduct,
       deleteProduct,
+      applyBulkDiscount,
       uploadProductPhoto,
       removeProductPhoto,
+      savePaymentQr,
+      deletePaymentQr,
+      getDefaultCollectorName,
       createSale,
       updateSale,
       addPaymentToSale,
@@ -1811,8 +2062,12 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       deleteBox,
       saveProduct,
       deleteProduct,
+      applyBulkDiscount,
       uploadProductPhoto,
       removeProductPhoto,
+      savePaymentQr,
+      deletePaymentQr,
+      getDefaultCollectorName,
       createSale,
       updateSale,
       addPaymentToSale,

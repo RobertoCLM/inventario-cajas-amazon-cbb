@@ -65,6 +65,15 @@ export function createId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+/** Computes how many days a box (and its unsold products) has been in stock */
+export function getDaysInStock(fechaCompra: string | undefined): number {
+  if (!fechaCompra) return 0;
+  const start = Date.parse(`${fechaCompra}T00:00:00`);
+  if (!Number.isFinite(start)) return 0;
+  const diffMs = Date.now() - start;
+  return Math.max(0, Math.floor(diffMs / 86_400_000));
+}
+
 /**
  * Normalizes raw status strings from Excel or user input into canonical ProductStatus.
  */

@@ -15,14 +15,16 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
   initialProductIds = [],
   onClose,
 }) => {
-  const { state, selectedBoxId, createSale } = useInventory();
+  const { state, selectedBoxId, createSale, getDefaultCollectorName } = useInventory();
 
   const [saleMode, setSaleMode] = useState<SaleType>('articulos');
   const [itemStatusFilter, setItemStatusFilter] = useState<
     'ALL' | 'Entregado (Pago Parcial)' | 'Disponible' | 'Reservado'
   >('ALL');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [qtyByProductId, setQtyByProductId] = useState<Record<string, number>>({});
   const [search, setSearch] = useState('');
+  const [cobradoPor, setCobradoPor] = useState('');
 
   // Lote para cliente (sin SKU específico)
   const [loteBoxId, setLoteBoxId] = useState<string>('');
@@ -70,6 +72,12 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
     setSaleMode('articulos');
     setItemStatusFilter('ALL');
     setSelectedIds(validPreselected);
+    const initQtys: Record<string, number> = {};
+    for (const p of preselectedItems) {
+      initQtys[p.id] = Math.max(1, p.cantidad);
+    }
+    setQtyByProductId(initQtys);
+    setCobradoPor(getDefaultCollectorName());
     setSearch('');
     setLoteBoxId(selectedBoxId !== 'ALL' ? selectedBoxId : state.boxes[0]?.id ?? '');
     setLoteDescripcion('');
@@ -126,12 +134,18 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
     () =>
       round2(
         selectedProducts.reduce((acc, p) => {
-          const linePrice =
-            p.precioVendidoReal > 0 ? p.precioVendidoReal : p.precioFinal * Math.max(1, p.cantidad);
-          return acc + linePrice;
+          const sellQty = Math.min(
+            Math.max(1, p.cantidad),
+            Math.max(1, qtyByProductId[p.id] ?? Math.max(1, p.cantidad))
+          );
+          const unitPrice =
+            p.precioVendidoReal > 0 && p.cantidad > 0
+              ? p.precioVendidoReal / p.cantidad
+              : p.precioFinal;
+          return acc + unitPrice * sellQty;
         }, 0)
       ),
-    [selectedProducts]
+    [qtyByProductId, selectedProducts]
   );
 
   useEffect(() => {
@@ -166,9 +180,14 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
 
   const toggleProduct = (id: string) => {
     setCustomTotalTouched(false);
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-    );
+    setSelectedIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      const found = eligibleProducts.find((p) => p.id === id);
+      if (found) {
+        setQtyByProductId((q) => ({ ...q, [id]: Math.max(1, found.cantidad) }));
+      }
+      return [...prev, id];
+    });
   };
 
   const saldoPreview = round2(Math.max(0, totalVenta - abonoMonto));
@@ -200,14 +219,24 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
       items:
         saleMode === 'lote_libre'
           ? []
-          : selectedProducts.map((p) => ({
-              productId: p.id,
-              boxId: p.boxId,
-              codigo: p.codigo,
-              nombre: p.nombre,
-              cantidad: Math.max(1, p.cantidad),
-              precioLista: round2(p.precioFinal * Math.max(1, p.cantidad)),
-            })),
+          : selectedProducts.map((p) => {
+              const sellQty = Math.min(
+                Math.max(1, p.cantidad),
+                Math.max(1, qtyByProductId[p.id] ?? Math.max(1, p.cantidad))
+              );
+              const unitPrice =
+                p.precioVendidoReal > 0 && p.cantidad > 0
+                  ? p.precioVendidoReal / p.cantidad
+                  : p.precioFinal;
+              return {
+                productId: p.id,
+                boxId: p.boxId,
+                codigo: p.codigo,
+                nombre: p.nombre,
+                cantidad: sellQty,
+                precioLista: round2(unitPrice * sellQty),
+              };
+            }),
       totalVenta: round2(totalVenta),
       entregado,
       abonoInicial:
@@ -217,6 +246,7 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
               metodo: abonoMetodo,
               nota: abonoNota,
               fecha: abonoFecha || fecha,
+              cobradoPor: cobradoPor.trim() || getDefaultCollectorName(),
             }
           : undefined,
       notas,
@@ -404,55 +434,97 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                     filteredAvailable.map((p) => {
                       const checked = selectedIds.includes(p.id);
                       const box = boxMap.get(p.boxId);
+                      const maxQty = Math.max(1, p.cantidad);
+                      const chosenQty = Math.min(maxQty, Math.max(1, qtyByProductId[p.id] ?? maxQty));
                       return (
-                        <button
+                        <div
                           key={p.id}
-                          type="button"
-                          onClick={() => toggleProduct(p.id)}
-                          className={`flex w-full items-center justify-between gap-2 rounded-xl border p-2.5 text-left transition ${
+                          className={`rounded-xl border p-2.5 transition ${
                             checked
                               ? 'border-brand-500 bg-brand-50/70 ring-1 ring-brand-500/30'
                               : 'border-slate-200 bg-white hover:bg-slate-50'
                           }`}
                         >
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            <div
-                              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
-                                checked
-                                  ? 'border-brand-600 bg-brand-600 text-white'
-                                  : 'border-slate-300 bg-white'
-                              }`}
-                            >
-                              {checked && <Check className="h-3.5 w-3.5" />}
+                          <button
+                            type="button"
+                            onClick={() => toggleProduct(p.id)}
+                            className="flex w-full items-center justify-between gap-2 text-left"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <div
+                                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                                  checked
+                                    ? 'border-brand-600 bg-brand-600 text-white'
+                                    : 'border-slate-300 bg-white'
+                                }`}
+                              >
+                                {checked && <Check className="h-3.5 w-3.5" />}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-semibold text-slate-900">
+                                  {p.nombre}
+                                </p>
+                                <p className="text-[11px] text-slate-500">
+                                  <span className="font-mono font-semibold">{p.codigo}</span> •{' '}
+                                  {box?.codigo}
+                                  {maxQty > 1 && (
+                                    <span className="ml-1 rounded bg-sky-100 px-1 py-0.5 text-[9px] font-bold text-sky-800">
+                                      Stock: {maxQty} u.
+                                    </span>
+                                  )}
+                                  {p.estado === 'Entregado (Pago Parcial)' && (
+                                    <span className="ml-1 rounded bg-orange-100 px-1 py-0.5 text-[9px] font-bold text-orange-800">
+                                      Pago Parcial
+                                    </span>
+                                  )}
+                                  {p.estado === 'Reservado' && (
+                                    <span className="ml-1 rounded bg-amber-100 px-1 py-0.5 text-[9px] font-bold text-amber-800">
+                                      Reservado
+                                    </span>
+                                  )}
+                                </p>
+                              </div>
                             </div>
-                            <div className="min-w-0">
-                              <p className="truncate text-xs font-semibold text-slate-900">
-                                {p.nombre}
-                              </p>
-                              <p className="text-[11px] text-slate-500">
-                                <span className="font-mono font-semibold">{p.codigo}</span> •{' '}
-                                {box?.codigo}
-                                {p.estado === 'Entregado (Pago Parcial)' && (
-                                  <span className="ml-1 rounded bg-orange-100 px-1 py-0.5 text-[9px] font-bold text-orange-800">
-                                    Pago Parcial
+                            <span className="shrink-0 text-xs font-bold text-slate-800">
+                              {formatBsCompact(
+                                p.precioVendidoReal > 0 && p.cantidad > 0
+                                  ? (p.precioVendidoReal / p.cantidad) * chosenQty
+                                  : p.precioFinal * chosenQty
+                              )}
+                            </span>
+                          </button>
+
+                          {checked && maxQty > 1 && (
+                            <div className="mt-2 flex items-center justify-between border-t border-brand-200/70 pt-1.5 text-[11px]">
+                              <span className="font-semibold text-brand-900">
+                                Unidades a vender (de {maxQty}):
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={maxQty}
+                                  step={1}
+                                  value={chosenQty}
+                                  onChange={(e) => {
+                                    const next = Math.min(
+                                      maxQty,
+                                      Math.max(1, Math.round(Number(e.target.value) || 1))
+                                    );
+                                    setCustomTotalTouched(false);
+                                    setQtyByProductId((q) => ({ ...q, [p.id]: next }));
+                                  }}
+                                  className="w-14 rounded-md border border-brand-300 bg-white px-2 py-0.5 text-center font-bold text-brand-900"
+                                />
+                                {chosenQty < maxQty && (
+                                  <span className="text-[10px] font-semibold text-emerald-700">
+                                    (quedan {maxQty - chosenQty} en stock)
                                   </span>
                                 )}
-                                {p.estado === 'Reservado' && (
-                                  <span className="ml-1 rounded bg-amber-100 px-1 py-0.5 text-[9px] font-bold text-amber-800">
-                                    Reservado
-                                  </span>
-                                )}
-                              </p>
+                              </div>
                             </div>
-                          </div>
-                          <span className="shrink-0 text-xs font-bold text-slate-800">
-                            {formatBsCompact(
-                              p.precioVendidoReal > 0
-                                ? p.precioVendidoReal
-                                : p.precioFinal * Math.max(1, p.cantidad)
-                            )}
-                          </span>
-                        </button>
+                          )}
+                        </div>
                       );
                     })
                   )}
@@ -612,10 +684,10 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   <div>
                     <label className="mb-1 block text-[11px] font-semibold text-slate-700">
-                      {entregado ? 'Monto Abonado (Bs)' : 'Monto de Seña (Bs)'}
+                      {entregado ? 'Monto (Bs)' : 'Seña (Bs)'}
                     </label>
                     <input
                       type="number"
@@ -623,18 +695,18 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                       step="any"
                       value={abonoMonto}
                       onChange={(e) => setAbonoMonto(Number(e.target.value))}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm font-bold text-emerald-800"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-bold text-emerald-800"
                     />
                   </div>
                   <div>
                     <label className="mb-1 block text-[11px] font-semibold text-slate-700">
-                      Fecha del Pago #1
+                      Fecha
                     </label>
                     <input
                       type="date"
                       value={abonoFecha}
                       onChange={(e) => setAbonoFecha(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-xs"
                     />
                   </div>
                   <div>
@@ -644,12 +716,24 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                     <select
                       value={abonoMetodo}
                       onChange={(e) => setAbonoMetodo(e.target.value as PaymentMethod)}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold"
                     >
                       <option value="QR">QR</option>
                       <option value="Efectivo">Efectivo</option>
-                      <option value="Transferencia">Transferencia</option>
+                      <option value="Transferencia">Transf.</option>
                     </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                      Cobrado por
+                    </label>
+                    <input
+                      type="text"
+                      value={cobradoPor}
+                      onChange={(e) => setCobradoPor(e.target.value)}
+                      placeholder="Ej. Roberto"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+                    />
                   </div>
                 </div>
               </div>
