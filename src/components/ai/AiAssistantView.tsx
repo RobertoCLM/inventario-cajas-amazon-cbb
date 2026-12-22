@@ -21,6 +21,7 @@ import {
 
 interface AiAssistantViewProps {
   onQuickScanNewProduct: () => void;
+  onOpenBulkUnpack: () => void;
 }
 
 const QUICK_PROMPTS = [
@@ -31,7 +32,10 @@ const QUICK_PROMPTS = [
   'Analiza el rendimiento comparativo de mis cajas y dime qué categorías me dejan mejor ganancia.',
 ];
 
-export const AiAssistantView: React.FC<AiAssistantViewProps> = ({ onQuickScanNewProduct }) => {
+export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
+  onQuickScanNewProduct,
+  onOpenBulkUnpack,
+}) => {
   const { state, selectedBoxId, pushToast } = useInventory();
 
   const [apiKeyInput, setApiKeyInput] = useState(() => getSavedGeminiApiKey());
@@ -136,14 +140,24 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({ onQuickScanNew
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onQuickScanNewProduct}
-          className="inline-flex shrink-0 items-center gap-2 self-start rounded-xl bg-amber-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 shadow-md transition hover:bg-amber-300 sm:self-auto"
-        >
-          <Camera className="h-4 w-4" />
-          Escanear Producto con Foto
-        </button>
+        <div className="flex shrink-0 flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={onOpenBulkUnpack}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3.5 py-2.5 text-xs font-bold text-white ring-1 ring-white/25 backdrop-blur-sm transition hover:bg-white/25"
+          >
+            <Camera className="h-4 w-4 text-amber-300" />
+            Desempaque Masivo (10–30 fotos)
+          </button>
+          <button
+            type="button"
+            onClick={onQuickScanNewProduct}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3.5 py-2.5 text-xs font-extrabold text-slate-950 shadow-md transition hover:bg-amber-300"
+          >
+            <Camera className="h-4 w-4" />
+            Escanear 1 Foto
+          </button>
+        </div>
       </div>
 
       {/* Gemini API Key Config Card (strictly localStorage only, never uploaded to Drive/GitHub) */}

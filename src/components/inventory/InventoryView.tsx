@@ -4,7 +4,10 @@ import {
   Camera,
   CheckSquare,
   Edit3,
+  Globe,
   Image as ImageIcon,
+  LayoutGrid,
+  List,
   Plus,
   Search,
   ShoppingBag,
@@ -27,6 +30,8 @@ import { AdGeneratorModal } from '../ai/AdGeneratorModal';
 
 interface InventoryViewProps {
   onStartComboSale: (preselectedProductIds: string[]) => void;
+  onOpenBulkUnpack: () => void;
+  onOpenPublicCatalog: () => void;
   openNewProductNonce?: number;
 }
 
@@ -40,6 +45,8 @@ const STATUS_STYLE: Record<ProductStatus, string> = {
 
 export const InventoryView: React.FC<InventoryViewProps> = ({
   onStartComboSale,
+  onOpenBulkUnpack,
+  onOpenPublicCatalog,
   openNewProductNonce = 0,
 }) => {
   const {
@@ -61,6 +68,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [photoSheetProduct, setPhotoSheetProduct] = useState<Product | null>(null);
   const [adModalProducts, setAdModalProducts] = useState<Product[]>([]);
   const isMobile = useIsMobileOrTouch();
+  const [viewMode, setViewMode] = useState<'cards' | 'table'>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? 'cards' : 'table'
+  );
 
   useEffect(() => {
     if (openNewProductNonce > 0) {
@@ -174,6 +184,54 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           </div>
 
           <div className="inline-flex shrink-0 flex-wrap items-center gap-1.5 self-start rounded-xl border border-slate-200/90 bg-slate-50/70 p-1 md:self-auto">
+            {/* Cards vs Table view toggle */}
+            <div className="inline-flex rounded-lg bg-slate-200/70 p-0.5">
+              <button
+                type="button"
+                onClick={() => setViewMode('cards')}
+                title="Vista de Tarjetas (ideal celular)"
+                className={`rounded-md p-1.5 transition ${
+                  viewMode === 'cards'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                title="Vista de Tabla (13 columnas)"
+                className={`rounded-md p-1.5 transition ${
+                  viewMode === 'table'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <List className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={onOpenPublicCatalog}
+              title="Abrir Catálogo Público (solo disponibles, sin costos)"
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100"
+            >
+              <Globe className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Catálogo</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenBulkUnpack}
+              title="Subir 10–30 fotos y crear productos automáticamente con IA"
+              className="inline-flex items-center gap-1 rounded-lg bg-violet-600 px-2.5 py-1.5 text-xs font-bold text-white transition hover:bg-violet-700"
+            >
+              <Camera className="h-3.5 w-3.5" />
+              <span>Desempaque IA</span>
+            </button>
+
             {selectedIds.length > 0 ? (
               <>
                 <button
@@ -261,8 +319,304 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         </div>
       </div>
 
-      {/* Main 13-Column Base Inventory Table */}
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      {/* Cards View (Mobile-first crisp cards) OR Full 13-Column Table */}
+      {viewMode === 'cards' ? (
+        <div className="space-y-3">
+          {filteredProducts.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center text-sm text-slate-500">
+              No se encontraron productos con estos filtros.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {filteredProducts.map((p) => {
+                const box = boxMap.get(p.boxId);
+                const metrics = computeProductMetrics(
+                  p,
+                  box,
+                  unitsByBox.get(p.boxId) ?? 0,
+                  salesMap
+                );
+                const photo = p.fotoKey ? photos.get(p.fotoKey) : undefined;
+                const canSelectForLote =
+                  !p.ventaId &&
+                  (p.estado === 'Disponible' ||
+                    p.estado === 'Entregado (Pago Parcial)' ||
+                    p.estado === 'Reservado');
+                const isSelected = selectedIds.includes(p.id);
+                const todayIso = new Date().toISOString().slice(0, 10);
+
+                return (
+                  <div
+                    key={p.id}
+                    className={`flex flex-col rounded-2xl border bg-white p-3.5 shadow-sm transition ${
+                      isSelected
+                        ? 'border-amber-400 bg-amber-50/30 ring-1 ring-amber-400'
+                        : 'border-slate-200'
+                    }`}
+                  >
+                    <div className="flex gap-3">
+                      {/* Large Tappable Photo */}
+                      <button
+                        type="button"
+                        onClick={() => setPhotoSheetProduct(p)}
+                        className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100"
+                      >
+                        {photo ? (
+                          <img
+                            src={photo.dataUrl}
+                            alt={p.nombre}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-slate-400">
+                            <Camera className="h-5 w-5" />
+                            <span className="text-[9px] font-semibold">Foto</span>
+                          </div>
+                        )}
+                      </button>
+
+                      {/* Header info */}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="font-mono text-xs font-extrabold text-slate-800">
+                              {p.codigo}
+                            </span>
+                            {box && (
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">
+                                {box.codigo}
+                              </span>
+                            )}
+                            {p.rotacionTier && (
+                              <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                                {p.rotacionTier}
+                              </span>
+                            )}
+                          </div>
+                          <input
+                            type="checkbox"
+                            disabled={!canSelectForLote}
+                            checked={isSelected}
+                            onChange={() => toggleSelect(p.id)}
+                            className="h-4 w-4 rounded border-slate-300 text-brand-600 disabled:opacity-30"
+                          />
+                        </div>
+
+                        <p className="mt-1 line-clamp-2 text-sm font-bold leading-snug text-slate-900">
+                          {p.nombre}
+                        </p>
+                        <p className="mt-0.5 text-[11px] font-medium text-slate-500">
+                          {p.categoria} • Cant: {p.cantidad}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Price Strip */}
+                    <div className="mt-3 grid grid-cols-4 gap-1.5 rounded-xl bg-slate-50 p-2 text-center text-[11px]">
+                      <div>
+                        <span className="block text-[9px] uppercase text-slate-400">Rápida</span>
+                        <span className="font-semibold text-slate-700">
+                          {formatBsCompact(p.precioMenor)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[9px] uppercase text-slate-400">Face</span>
+                        <span className="font-semibold text-slate-700">
+                          {formatBsCompact(p.precioMayor)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[9px] uppercase text-brand-600">P. Final</span>
+                        <span className="font-extrabold text-brand-800">
+                          {formatBsCompact(p.precioFinal)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[9px] uppercase text-slate-400">Ganancia</span>
+                        <span
+                          className={`font-extrabold ${
+                            metrics.gananciaNetaItem >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                          }`}
+                        >
+                          {formatBsCompact(metrics.gananciaNetaItem)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Status + Inline Partial/Seña */}
+                    <div className="mt-2.5 space-y-1.5">
+                      {p.ventaId ? (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('sales')}
+                          className={`inline-flex w-full items-center justify-between rounded-xl border px-3 py-1.5 text-xs font-bold ${STATUS_STYLE[p.estado]}`}
+                        >
+                          <span>{p.estado}</span>
+                          <span className="font-mono text-[11px]">{p.ventaId}</span>
+                        </button>
+                      ) : (
+                        <>
+                          <select
+                            value={p.estado}
+                            onChange={(e) => {
+                              const nextStatus = e.target.value as ProductStatus;
+                              saveProduct({
+                                ...p,
+                                estado: nextStatus,
+                                precioVendidoReal:
+                                  nextStatus === 'Disponible' ? 0 : p.precioVendidoReal,
+                                montoPagadoParcial:
+                                  nextStatus === 'Entregado (Pago Parcial)'
+                                    ? (p.montoPagadoParcial ?? 0)
+                                    : 0,
+                                fechaPagoParcial:
+                                  nextStatus === 'Entregado (Pago Parcial)'
+                                    ? p.fechaPagoParcial || todayIso
+                                    : undefined,
+                                montoSena: nextStatus === 'Reservado' ? (p.montoSena ?? 0) : 0,
+                                fechaSena:
+                                  nextStatus === 'Reservado'
+                                    ? p.fechaSena || todayIso
+                                    : undefined,
+                              });
+                            }}
+                            className={`w-full rounded-xl border px-2.5 py-1.5 text-xs font-bold ${STATUS_STYLE[p.estado]}`}
+                          >
+                            {PRODUCT_STATUSES.map((st) => (
+                              <option key={st} value={st}>
+                                {st}
+                              </option>
+                            ))}
+                          </select>
+
+                          {p.estado === 'Entregado (Pago Parcial)' && (
+                            <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-orange-200 bg-orange-50/70 px-2.5 py-1.5 text-[11px]">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-bold text-orange-900">Abono Bs:</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="any"
+                                  value={p.montoPagadoParcial ?? 0}
+                                  onChange={(e) =>
+                                    saveProduct({
+                                      ...p,
+                                      montoPagadoParcial: round2(Number(e.target.value) || 0),
+                                      fechaPagoParcial: p.fechaPagoParcial || todayIso,
+                                    })
+                                  }
+                                  className="w-16 rounded border border-orange-300 bg-white px-1.5 py-0.5 text-right font-bold text-emerald-700"
+                                />
+                              </div>
+                              <input
+                                type="date"
+                                value={p.fechaPagoParcial || todayIso}
+                                onChange={(e) =>
+                                  saveProduct({
+                                    ...p,
+                                    fechaPagoParcial: e.target.value || todayIso,
+                                  })
+                                }
+                                className="rounded border border-orange-200 bg-white px-1.5 py-0.5 text-[10px]"
+                              />
+                            </div>
+                          )}
+
+                          {p.estado === 'Reservado' && (
+                            <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-[11px]">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-bold text-amber-900">Seña Bs:</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="any"
+                                  value={p.montoSena ?? 0}
+                                  onChange={(e) =>
+                                    saveProduct({
+                                      ...p,
+                                      montoSena: round2(Number(e.target.value) || 0),
+                                      fechaSena: p.fechaSena || todayIso,
+                                    })
+                                  }
+                                  className="w-16 rounded border border-amber-300 bg-white px-1.5 py-0.5 text-right font-bold text-amber-950"
+                                />
+                              </div>
+                              <input
+                                type="date"
+                                value={p.fechaSena || todayIso}
+                                onChange={(e) =>
+                                  saveProduct({
+                                    ...p,
+                                    fechaSena: e.target.value || todayIso,
+                                  })
+                                }
+                                className="rounded border border-amber-200 bg-white px-1.5 py-0.5 text-[10px]"
+                              />
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+
+                    {/* Minimalist Card Action Bar */}
+                    <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5">
+                      <span className="text-[11px] font-semibold text-slate-500">
+                        {p.precioVendidoReal > 0
+                          ? `Vendido: ${formatBsCompact(p.precioVendidoReal)}`
+                          : `Costo: ${formatBs(metrics.costoProrrateado)}`}
+                      </span>
+                      <div className="inline-flex items-center divide-x divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+                        <button
+                          type="button"
+                          onClick={() => setAdModalProducts([p])}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold text-violet-700 hover:bg-white"
+                          title="Generar anuncio IA"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                        </button>
+                        {canSelectForLote && (
+                          <button
+                            type="button"
+                            onClick={() => onStartComboSale([p.id])}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold text-emerald-700 hover:bg-white"
+                            title="Vender / Meter a Lote"
+                          >
+                            <ShoppingBag className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingProduct(p);
+                            setModalOpen(true);
+                          }}
+                          className="px-2.5 py-1.5 text-slate-600 hover:bg-white hover:text-brand-600"
+                          title="Editar"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(`¿Eliminar ${p.codigo} (${p.nombre})?`)) {
+                              deleteProduct(p.id);
+                            }
+                          }}
+                          className="px-2.5 py-1.5 text-rose-500 hover:bg-rose-50"
+                          title="Eliminar"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1280px] border-collapse text-left text-xs">
             <thead>
@@ -744,6 +1098,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           </table>
         </div>
       </div>
+      )}
 
       {/* Product Create/Edit Modal */}
       <ProductModal

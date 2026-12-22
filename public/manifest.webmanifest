@@ -1,0 +1,20 @@
+{
+  "name": "Cajas Amazon CBB — Inventario y Rentabilidad (Bs)",
+  "short_name": "Cajas CBB",
+  "description": "Gestión de cajas de liquidación de Amazon en Cochabamba, Bolivia (Bs), ventas en combo, abonos, PDF Carta, IA Gemini y Google Drive.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f172a",
+  "lang": "es-BO",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

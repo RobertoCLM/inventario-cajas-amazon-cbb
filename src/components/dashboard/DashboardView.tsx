@@ -225,6 +225,12 @@ export const DashboardView: React.FC = () => {
           <p className="mt-2 text-xs text-slate-500">
             ≈ <strong>${kpi.costoBaseUsd.toFixed(2)} USD</strong> • Costo prom. unitario:{' '}
             <strong>{formatBs(kpi.costoUnitarioPromedio)}</strong>
+            {kpi.gastosAdicionalesTotal > 0 && (
+              <span className="mt-0.5 block text-[11px] font-semibold text-amber-700">
+                Compra: {formatBsCompact(kpi.costoCompraPuro)} + Gastos extras:{' '}
+                {formatBsCompact(kpi.gastosAdicionalesTotal)}
+              </span>
+            )}
           </p>
         </div>
 

@@ -1,8 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, CreditCard, X } from 'lucide-react';
+import { Calendar, CreditCard, Loader2, Sparkles, X } from 'lucide-react';
 import { PaymentMethod, Sale } from '../../types/inventory';
 import { useInventory } from '../../context/InventoryContext';
 import { formatBs, round2 } from '../../utils/businessRules';
+import { compressImageBlob } from '../../utils/imageCompressor';
+import {
+  getSavedGeminiApiKey,
+  scanPaymentReceiptFromImage,
+} from '../../services/ai/geminiService';
 
 interface AddPaymentModalProps {
   sale: Sale | null;
@@ -10,12 +15,13 @@ interface AddPaymentModalProps {
 }
 
 export const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ sale, onClose }) => {
-  const { addPaymentToSale } = useInventory();
+  const { addPaymentToSale, pushToast, setActiveTab } = useInventory();
   const [fecha, setFecha] = useState(() => new Date().toISOString().slice(0, 10));
   const [montoBs, setMontoBs] = useState(0);
   const [metodo, setMetodo] = useState<PaymentMethod>('QR');
   const [nota, setNota] = useState('');
   const [nextDueDate, setNextDueDate] = useState('');
+  const [scanningReceipt, setScanningReceipt] = useState(false);
 
   useEffect(() => {
     if (!sale) return;
@@ -30,6 +36,43 @@ export const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ sale, onClose 
 
   const paymentNumber = sale.abonos.length + 1;
   const remainingAfter = round2(Math.max(0, sale.saldoPendiente - montoBs));
+
+  const handleScanReceipt = async (file: File) => {
+    const apiKey = getSavedGeminiApiKey();
+    if (!apiKey) {
+      pushToast({
+        type: 'warning',
+        title: 'Configura tu Gemini API Key gratuita en Asistente IA',
+        detail: 'Activa el lector automático de comprobantes QR/transferencia.',
+      });
+      onClose();
+      setActiveTab('ai');
+      return;
+    }
+
+    setScanningReceipt(true);
+    try {
+      const compressed = await compressImageBlob(file, { maxDimension: 1000, quality: 0.8 });
+      const parsed = await scanPaymentReceiptFromImage(apiKey, compressed.dataUrl);
+      if (parsed.fecha) setFecha(parsed.fecha);
+      if (parsed.montoBs > 0) setMontoBs(parsed.montoBs);
+      setMetodo(parsed.metodo);
+      setNota(parsed.referencia || `Pago #${paymentNumber} (${parsed.metodo})`);
+      pushToast({
+        type: 'success',
+        title: '✨ Comprobante QR / Transferencia leído',
+        detail: `${parsed.fecha} • ${formatBs(parsed.montoBs)} • ${parsed.metodo}`,
+      });
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'No se pudo leer el comprobante',
+        detail: err instanceof Error ? err.message : 'Verifica la imagen e intenta nuevamente.',
+      });
+    } finally {
+      setScanningReceipt(false);
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,6 +117,33 @@ export const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ sale, onClose 
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4 p-5">
+          {/* AI QR / Bank Receipt Reader */}
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-violet-200 bg-violet-50/60 px-3 py-2.5">
+            <div className="text-[11px] text-violet-950">
+              <p className="font-bold">¿Te mandaron captura de pago QR / banco?</p>
+              <p className="text-violet-800/80">La IA extrae fecha, monto Bs y referencia solo.</p>
+            </div>
+            <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-[11px] font-bold text-white shadow-sm hover:bg-violet-700">
+              {scanningReceipt ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              <span>{scanningReceipt ? 'Leyendo...' : 'Leer QR'}</span>
+              <input
+                type="file"
+                accept="image/*"
+                disabled={scanningReceipt}
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleScanReceipt(f);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">

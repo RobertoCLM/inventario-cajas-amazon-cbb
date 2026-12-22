@@ -11,15 +11,24 @@ import {
 } from 'recharts';
 import { Edit3, Plus, Trash2, X } from 'lucide-react';
 import { useInventory } from '../../context/InventoryContext';
-import { Box } from '../../types/inventory';
+import { Box, BoxExpense } from '../../types/inventory';
 import {
   computeBoxSummary,
   createId,
   formatBs,
   formatBsCompact,
   formatPct,
+  getBoxExtraExpensesTotal,
   round2,
 } from '../../utils/businessRules';
+
+const QUICK_EXPENSE_CONCEPTS = [
+  'Pasaje / Taxi recojo',
+  'Adaptadores UK → Bolivia',
+  'Pilas / Baterías prueba',
+  'Bolsas / Empaque',
+  'Publicidad Facebook',
+];
 
 export const BoxesView: React.FC = () => {
   const { state, saveBox, deleteBox, setSelectedBoxId, setActiveTab } = useInventory();
@@ -34,6 +43,10 @@ export const BoxesView: React.FC = () => {
   const [tipoCambioBsUsd, setTipoCambioBsUsd] = useState(11.8);
   const [estadoLote, setEstadoLote] = useState<Box['estadoLote']>('Activa');
   const [notas, setNotas] = useState('');
+  const [gastos, setGastos] = useState<BoxExpense[]>([]);
+  const [newExpConcept, setNewExpConcept] = useState('');
+  const [newExpMonto, setNewExpMonto] = useState<number>(0);
+  const [newExpFecha, setNewExpFecha] = useState(() => new Date().toISOString().slice(0, 10));
 
   const openModal = (box: Box | null) => {
     setEditing(box);
@@ -46,6 +59,7 @@ export const BoxesView: React.FC = () => {
       setTipoCambioBsUsd(box.tipoCambioBsUsd);
       setEstadoLote(box.estadoLote);
       setNotas(box.notas);
+      setGastos((box.gastosAdicionales ?? []).map((g) => ({ ...g })));
     } else {
       const nextNum = String(state.boxes.length + 1).padStart(2, '0');
       setCodigo(`CAJA-${nextNum}`);
@@ -56,8 +70,27 @@ export const BoxesView: React.FC = () => {
       setTipoCambioBsUsd(11.8);
       setEstadoLote('Planificada');
       setNotas('');
+      setGastos([]);
     }
+    setNewExpConcept('');
+    setNewExpMonto(0);
+    setNewExpFecha(new Date().toISOString().slice(0, 10));
     setModalOpen(true);
+  };
+
+  const handleAddExpense = () => {
+    if (!newExpConcept.trim() || newExpMonto <= 0) return;
+    setGastos((prev) => [
+      ...prev,
+      {
+        id: createId('exp'),
+        fecha: newExpFecha || new Date().toISOString().slice(0, 10),
+        concepto: newExpConcept.trim(),
+        montoBs: round2(newExpMonto),
+      },
+    ]);
+    setNewExpConcept('');
+    setNewExpMonto(0);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -70,6 +103,7 @@ export const BoxesView: React.FC = () => {
       proveedor: proveedor.trim(),
       fechaCompra,
       costoPagadoBs: round2(costoPagadoBs),
+      gastosAdicionales: gastos,
       tipoCambioBsUsd: round2(tipoCambioBsUsd || 11.8),
       estadoLote,
       notas: notas.trim(),
@@ -216,6 +250,12 @@ export const BoxesView: React.FC = () => {
                   </td>
                   <td className="whitespace-nowrap px-3 py-3 text-right font-semibold text-slate-800">
                     {formatBsCompact(kpi.costoBaseCaja)}
+                    {getBoxExtraExpensesTotal(box) > 0 && (
+                      <div className="text-[10px] font-normal text-amber-700">
+                        Base {formatBsCompact(box.costoPagadoBs)} + Ext.{' '}
+                        {formatBsCompact(getBoxExtraExpensesTotal(box))}
+                      </div>
+                    )}
                   </td>
                   <td className="whitespace-nowrap px-3 py-3 text-right text-sky-700">
                     {formatBsCompact(kpi.proyeccionVentaRapida)}
@@ -429,6 +469,87 @@ export const BoxesView: React.FC = () => {
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
                   />
                 </div>
+              </div>
+
+              {/* Additional Box Expenses (pasajes, adaptadores, pilas, publicidad FB) */}
+              <div className="space-y-2.5 rounded-xl border border-amber-200 bg-amber-50/50 p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-amber-950">
+                    Gastos Adicionales de la Caja ({gastos.length})
+                  </span>
+                  <span className="text-xs font-extrabold text-amber-900">
+                    +{formatBs(round2(gastos.reduce((acc, g) => acc + g.montoBs, 0)))}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-1">
+                  {QUICK_EXPENSE_CONCEPTS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setNewExpConcept(c)}
+                      className="rounded-md bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600 ring-1 ring-amber-200 hover:bg-amber-100"
+                    >
+                      + {c}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-12 gap-1.5">
+                  <input
+                    type="text"
+                    value={newExpConcept}
+                    onChange={(e) => setNewExpConcept(e.target.value)}
+                    placeholder="Concepto (ej. Taxi, adaptadores)"
+                    className="col-span-5 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={newExpMonto || ''}
+                    onChange={(e) => setNewExpMonto(Number(e.target.value))}
+                    placeholder="Bs"
+                    className="col-span-3 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-right text-xs font-bold"
+                  />
+                  <input
+                    type="date"
+                    value={newExpFecha}
+                    onChange={(e) => setNewExpFecha(e.target.value)}
+                    className="col-span-3 rounded-lg border border-slate-200 bg-white px-1.5 py-1.5 text-[10px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddExpense}
+                    className="col-span-1 flex items-center justify-center rounded-lg bg-amber-600 text-white hover:bg-amber-700"
+                    title="Agregar gasto"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {gastos.length > 0 && (
+                  <ul className="max-h-28 divide-y divide-amber-200/60 overflow-y-auto rounded-lg bg-white px-2.5 text-xs">
+                    {gastos.map((g) => (
+                      <li key={g.id} className="flex items-center justify-between py-1.5">
+                        <div className="min-w-0">
+                          <span className="font-semibold text-slate-800">{g.concepto}</span>
+                          <span className="ml-1.5 text-[10px] text-slate-400">{g.fecha}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-amber-800">{formatBs(g.montoBs)}</span>
+                          <button
+                            type="button"
+                            onClick={() => setGastos((prev) => prev.filter((x) => x.id !== g.id))}
+                            className="rounded p-0.5 text-slate-400 hover:text-rose-600"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
 
               <div>

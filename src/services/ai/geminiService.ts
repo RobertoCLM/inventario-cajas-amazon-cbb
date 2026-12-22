@@ -1,4 +1,4 @@
-import { Box, Product, RotationTier, Sale } from '../../types/inventory';
+import { Box, PaymentMethod, Product, RotationTier, Sale } from '../../types/inventory';
 import {
   DEFAULT_CATEGORIES,
   computeBoxSummary,
@@ -201,6 +201,87 @@ Reglas:
     precioMenor,
     precioMayor,
     precioFinal,
+  };
+}
+
+export interface ScannedReceiptResult {
+  fecha: string; // YYYY-MM-DD
+  montoBs: number;
+  metodo: PaymentMethod;
+  referencia: string;
+}
+
+/**
+ * 1B. Multimodal QR / Transfer Receipt Scanner (Bolivia: Banco Unión, BNB, Bisa,
+ * Mercantil Santa Cruz, Ganadero, Tigo Money, Yape Bolivia, Simple QR, etc.).
+ */
+export async function scanPaymentReceiptFromImage(
+  apiKey: string,
+  imageDataUrl: string
+): Promise<ScannedReceiptResult> {
+  const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (!match) {
+    throw new Error('La captura no tiene un formato de imagen válido.');
+  }
+  const [, mimeType, base64Data] = match;
+  const todayIso = new Date().toISOString().slice(0, 10);
+
+  const prompt = `Analiza esta captura/foto de comprobante de pago en Bolivia (QR Simple, Banco Unión, BNB, Banco Mercantil Santa Cruz, Banco Bisa, Ganadero, Económico, Sol, Tigo Money, Yape Bolivia, transferencia bancaria o recibo de efectivo).
+
+Devuelve ÚNICAMENTE un JSON válido con esta estructura exacta:
+{
+  "fecha": "YYYY-MM-DD (si no se distingue el año o fecha, usa ${todayIso})",
+  "montoBs": 150.50,
+  "metodo": "Elige exactamente uno: QR, Transferencia, o Efectivo",
+  "referencia": "Resumen corto: banco + nro de operación o nombre del pagador (máx 60 caracteres)"
+}
+
+Reglas:
+- montoBs debe ser un número positivo en Bolivianos (Bs), usando punto decimal si hay centavos.
+- Si menciona QR, Simple QR o código QR, metodo = "QR".
+- Si es transferencia bancaria ACH / interbancaria sin QR, metodo = "Transferencia".
+- Responde SOLO con el JSON.`;
+
+  const rawText = await callGeminiApi({
+    apiKey,
+    expectJson: true,
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          { text: prompt },
+          {
+            inline_data: {
+              mime_type: mimeType,
+              data: base64Data,
+            },
+          },
+        ],
+      },
+    ],
+  });
+
+  const cleaned = rawText
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  const parsed = JSON.parse(cleaned) as Partial<ScannedReceiptResult>;
+  const validMethods: PaymentMethod[] = ['QR', 'Transferencia', 'Efectivo'];
+  const metodo: PaymentMethod = validMethods.includes(parsed.metodo as PaymentMethod)
+    ? (parsed.metodo as PaymentMethod)
+    : 'QR';
+  const fecha =
+    typeof parsed.fecha === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.fecha.trim())
+      ? parsed.fecha.trim()
+      : todayIso;
+
+  return {
+    fecha,
+    montoBs: round2(Math.max(0, Number(parsed.montoBs) || 0)),
+    metodo,
+    referencia: String(parsed.referencia || `Comprobante ${metodo}`).trim(),
   };
 }
 

@@ -282,6 +282,18 @@ export function allocateComboPrices(
   });
 }
 
+export function getBoxExtraExpensesTotal(box: Box | undefined): number {
+  if (!box || !Array.isArray(box.gastosAdicionales)) return 0;
+  return round2(
+    box.gastosAdicionales.reduce((acc, g) => acc + Math.max(0, Number(g.montoBs) || 0), 0)
+  );
+}
+
+export function getBoxTotalInvestment(box: Box | undefined): number {
+  if (!box) return 0;
+  return round2(Math.max(0, Number(box.costoPagadoBs) || 0) + getBoxExtraExpensesTotal(box));
+}
+
 /**
  * Computes prorated cost, totals, real collected vs receivable, and net profit per product.
  */
@@ -298,7 +310,7 @@ export function computeProductMetrics(
   const totalFace = round2(qty * product.precioFace);
   const totalFinal = round2(qty * product.precioFinal);
 
-  const costoBox = box ? Math.max(0, box.costoPagadoBs) : 0;
+  const costoBox = getBoxTotalInvestment(box);
   const costoUnitario = boxTotalUnits > 0 ? costoBox / boxTotalUnits : 0;
   const costoProrrateado = round2(qty * costoUnitario);
 
@@ -381,9 +393,13 @@ export function computeBoxSummary(
     unitsByBox.set(p.boxId, (unitsByBox.get(p.boxId) ?? 0) + Math.max(0, p.cantidad));
   }
 
-  const costoBaseCaja = round2(
+  const costoCompraPuro = round2(
     targetBoxes.reduce((acc, b) => acc + Math.max(0, b.costoPagadoBs), 0)
   );
+  const gastosAdicionalesTotal = round2(
+    targetBoxes.reduce((acc, b) => acc + getBoxExtraExpensesTotal(b), 0)
+  );
+  const costoBaseCaja = round2(costoCompraPuro + gastosAdicionalesTotal);
   const avgTc =
     targetBoxes.length > 0
       ? targetBoxes.reduce((acc, b) => acc + (b.tipoCambioBsUsd || 11.8), 0) / targetBoxes.length
@@ -471,6 +487,8 @@ export function computeBoxSummary(
     totalItems: targetProducts.length,
     totalUnidades,
     costoBaseCaja,
+    costoCompraPuro,
+    gastosAdicionalesTotal,
     costoBaseUsd,
     costoUnitarioPromedio: totalUnidades > 0 ? round2(costoBaseCaja / totalUnidades) : 0,
     proyeccionVentaRapida,

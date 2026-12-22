@@ -11,13 +11,21 @@ export type SalePaymentStatus = 'Sin Abonos' | 'Pago Parcial' | 'Pagado 100%';
 
 export type RotationTier = 'A' | 'A/B' | 'B' | 'B/C' | 'C' | '';
 
+export interface BoxExpense {
+  id: string;
+  fecha: string; // YYYY-MM-DD
+  concepto: string; // Ej. Pasaje/Taxi, Adaptador UK, Pilas, Bolsas, Publicidad FB
+  montoBs: number;
+}
+
 export interface Box {
   id: string;
   codigo: string; // e.g., CAJA-01, CAJA-02-11, CAJA-03-12
   nombre: string;
   proveedor: string;
   fechaCompra: string; // YYYY-MM-DD
-  costoPagadoBs: number;
+  costoPagadoBs: number; // Costo de compra de la caja
+  gastosAdicionales?: BoxExpense[]; // Gastos extra: transporte, adaptadores, pilas, publicidad, etc.
   tipoCambioBsUsd: number; // e.g., 11.80 Bs/USD
   estadoLote: 'Activa' | 'Planificada' | 'Liquidada';
   notas: string;
@@ -104,6 +112,7 @@ export interface CloudSyncConfig {
   spreadsheetId: string;
   driveFolderId: string;
   driveRootFolderName: string;
+  whatsappNumber?: string; // Ej. 59170712345 para Catálogo Público
   autoSyncDrive: boolean;
   autoCompressImages: boolean;
   maxImageDimensionPx: number;
@@ -143,7 +152,10 @@ export interface BoxSummaryKPIs {
   boxNombre: string;
   totalItems: number;
   totalUnidades: number;
+  /** Costo total real = Costo Compra Caja + Gastos Adicionales */
   costoBaseCaja: number;
+  costoCompraPuro: number;
+  gastosAdicionalesTotal: number;
   costoBaseUsd: number;
   costoUnitarioPromedio: number;
   proyeccionVentaRapida: number;

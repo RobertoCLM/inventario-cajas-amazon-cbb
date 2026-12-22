@@ -12,6 +12,7 @@ import {
   Edit3,
   MessageCircle,
   Plus,
+  Receipt,
   ShoppingBag,
   Trash2,
   Truck,
@@ -23,6 +24,7 @@ import { PaymentMethod, PaymentRecord, Sale, SalePaymentStatus } from '../../typ
 import { formatBs, formatBsCompact, round2 } from '../../utils/businessRules';
 import { AddPaymentModal } from './AddPaymentModal';
 import { EditSaleModal } from './EditSaleModal';
+import { ReceiptModal } from './ReceiptModal';
 
 interface SalesViewProps {
   onOpenNewSale: () => void;
@@ -85,6 +87,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
   const [expandedSaleId, setExpandedSaleId] = useState<string | null>(null);
   const [paymentTargetSale, setPaymentTargetSale] = useState<Sale | null>(null);
   const [editingSale, setEditingSale] = useState<Sale | null>(null);
+  const [receiptSale, setReceiptSale] = useState<Sale | null>(null);
   const [editingPaymentKey, setEditingPaymentKey] = useState<{
     saleId: string;
     paymentId: string;
@@ -453,6 +456,15 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                             </button>
                             <button
                               type="button"
+                              onClick={() => setReceiptSale(sale)}
+                              className="inline-flex items-center px-2 py-1.5 text-slate-600 transition hover:bg-white hover:text-amber-600"
+                              title="Generar Recibo / Nota de Entrega (PNG WhatsApp o PDF)"
+                              aria-label={`Recibo ${sale.id}`}
+                            >
+                              <Receipt className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => setEditingSale(sale)}
                               className="inline-flex items-center gap-1 px-2 py-1.5 text-slate-600 transition hover:bg-white hover:text-brand-600"
                               title="Editar venta o lote"
@@ -745,6 +757,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
 
       <AddPaymentModal sale={paymentTargetSale} onClose={() => setPaymentTargetSale(null)} />
       <EditSaleModal sale={editingSale} onClose={() => setEditingSale(null)} />
+      <ReceiptModal sale={receiptSale} onClose={() => setReceiptSale(null)} />
     </div>
   );
 };

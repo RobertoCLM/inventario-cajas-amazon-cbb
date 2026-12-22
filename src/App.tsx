@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle2, Info, Loader2, X } from 'lucide-react';
 import { InventoryProvider, useInventory } from './context/InventoryContext';
 import { Sidebar } from './components/layout/Sidebar';
@@ -11,13 +11,31 @@ import { BoxesView } from './components/boxes/BoxesView';
 import { ImportExportView } from './components/importExport/ImportExportView';
 import { CloudSyncView } from './components/settings/CloudSyncView';
 import { AiAssistantView } from './components/ai/AiAssistantView';
+import { BulkUnpackModal } from './components/ai/BulkUnpackModal';
+import { PublicCatalogView } from './components/catalog/PublicCatalogView';
 import { CreateSaleModal } from './components/sales/CreateSaleModal';
 
 const AppShell: React.FC = () => {
   const { activeTab, setActiveTab, isBooting, toasts, dismissToast } = useInventory();
+
+  const urlCatalogParams = useMemo(() => {
+    if (typeof window === 'undefined') return { isExternal: false, wa: '' };
+    const sp = new URLSearchParams(window.location.search);
+    return {
+      isExternal: sp.get('catalogo') === '1',
+      wa: sp.get('wa') || '',
+    };
+  }, []);
+
+  const [catalogMode, setCatalogMode] = useState(urlCatalogParams.isExternal);
   const [saleModalOpen, setSaleModalOpen] = useState(false);
+  const [bulkUnpackOpen, setBulkUnpackOpen] = useState(false);
   const [preselectedSaleItems, setPreselectedSaleItems] = useState<string[]>([]);
   const [openNewProductNonce, setOpenNewProductNonce] = useState(0);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [activeTab, catalogMode]);
 
   const handleOpenSaleModal = (productIds: string[] = []) => {
     setPreselectedSaleItems(productIds);
@@ -28,6 +46,16 @@ const AppShell: React.FC = () => {
     setActiveTab('inventory');
     setOpenNewProductNonce((n) => n + 1);
   };
+
+  if (!isBooting && catalogMode) {
+    return (
+      <PublicCatalogView
+        isExternalClientMode={urlCatalogParams.isExternal}
+        externalWhatsapp={urlCatalogParams.wa}
+        onExitCatalog={() => setCatalogMode(false)}
+      />
+    );
+  }
 
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-900">
@@ -55,6 +83,8 @@ const AppShell: React.FC = () => {
               {activeTab === 'inventory' && (
                 <InventoryView
                   onStartComboSale={(ids) => handleOpenSaleModal(ids)}
+                  onOpenBulkUnpack={() => setBulkUnpackOpen(true)}
+                  onOpenPublicCatalog={() => setCatalogMode(true)}
                   openNewProductNonce={openNewProductNonce}
                 />
               )}
@@ -64,7 +94,10 @@ const AppShell: React.FC = () => {
               {activeTab === 'boxes' && <BoxesView />}
               {activeTab === 'import_export' && <ImportExportView />}
               {activeTab === 'ai' && (
-                <AiAssistantView onQuickScanNewProduct={handleQuickScanNewProduct} />
+                <AiAssistantView
+                  onQuickScanNewProduct={handleQuickScanNewProduct}
+                  onOpenBulkUnpack={() => setBulkUnpackOpen(true)}
+                />
               )}
               {activeTab === 'cloud' && <CloudSyncView />}
             </>
@@ -79,6 +112,11 @@ const AppShell: React.FC = () => {
         open={saleModalOpen}
         initialProductIds={preselectedSaleItems}
         onClose={() => setSaleModalOpen(false)}
+      />
+
+      <BulkUnpackModal
+        open={bulkUnpackOpen}
+        onClose={() => setBulkUnpackOpen(false)}
       />
 
       {/* Toast Stack — raised above mobile bottom bar */}
