@@ -1,15 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Bot,
+  Boxes,
   Camera,
   Check,
   Copy,
   ExternalLink,
+  Flame,
   KeyRound,
   Loader2,
+  Megaphone,
+  MessageCircle,
   Send,
   Sparkles,
   Trash2,
+  TrendingUp,
 } from 'lucide-react';
 import { useInventory } from '../../context/InventoryContext';
 import {
@@ -24,12 +29,59 @@ interface AiAssistantViewProps {
   onOpenBulkUnpack: () => void;
 }
 
-const QUICK_PROMPTS = [
-  '¿Qué ítems disponibles me conviene armar en combos para recuperar más rápido mi caja activa?',
-  'Redáctame un recordatorio amable y respetuoso por WhatsApp para cada cliente con saldo pendiente.',
-  '¿Qué productos llevan poco margen o son difíciles de vender y debería liquidar en remate?',
-  'Crea un anuncio vendedor para Facebook Marketplace con un combo de mis 3 mejores ítems disponibles.',
-  'Analiza el rendimiento comparativo de mis cajas y dime qué categorías me dejan mejor ganancia.',
+const QUICK_ACTIONS: Array<{
+  id: string;
+  label: string;
+  hint: string;
+  icon: React.ComponentType<{ className?: string }>;
+  accent: string;
+  prompt: string;
+}> = [
+  {
+    id: 'combos',
+    label: 'Sugerir combos',
+    hint: 'Recuperar capital rápido',
+    icon: Boxes,
+    accent: 'text-indigo-600 bg-indigo-50',
+    prompt:
+      '¿Qué ítems disponibles me conviene armar en combos para recuperar más rápido mi caja activa?',
+  },
+  {
+    id: 'cobro',
+    label: 'Cobro WhatsApp',
+    hint: 'Recordatorio a clientes',
+    icon: MessageCircle,
+    accent: 'text-emerald-600 bg-emerald-50',
+    prompt:
+      'Redáctame un recordatorio amable y respetuoso por WhatsApp para cada cliente con saldo pendiente.',
+  },
+  {
+    id: 'liquidar',
+    label: 'Liquidar stock',
+    hint: 'Ítems lentos o remate',
+    icon: Flame,
+    accent: 'text-amber-600 bg-amber-50',
+    prompt:
+      '¿Qué productos llevan poco margen o son difíciles de vender y debería liquidar en remate?',
+  },
+  {
+    id: 'anuncio',
+    label: 'Anuncio combo',
+    hint: 'Texto para Marketplace',
+    icon: Megaphone,
+    accent: 'text-violet-600 bg-violet-50',
+    prompt:
+      'Crea un anuncio vendedor para Facebook Marketplace con un combo de mis 3 mejores ítems disponibles.',
+  },
+  {
+    id: 'rentabilidad',
+    label: 'Analizar cajas',
+    hint: 'Mejores categorías',
+    icon: TrendingUp,
+    accent: 'text-sky-600 bg-sky-50',
+    prompt:
+      'Analiza el rendimiento comparativo de mis cajas y dime qué categorías me dejan mejor ganancia.',
+  },
 ];
 
 export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
@@ -239,19 +291,29 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
           )}
         </div>
 
-        {/* Quick Prompts Strip */}
-        <div className="flex gap-1.5 overflow-x-auto border-b border-slate-100 bg-slate-50/70 px-4 py-2.5">
-          {QUICK_PROMPTS.map((q) => (
-            <button
-              key={q}
-              type="button"
-              disabled={loading}
-              onClick={() => sendMessage(q)}
-              className="shrink-0 rounded-full border border-violet-200/80 bg-white px-3 py-1 text-[11px] font-semibold text-violet-800 transition hover:bg-violet-50 disabled:opacity-50"
-            >
-              {q}
-            </button>
-          ))}
+        {/* Compact Icon Quick Action Buttons */}
+        <div className="grid grid-cols-2 gap-2 border-b border-slate-100 bg-slate-50/70 p-3 sm:grid-cols-3 lg:grid-cols-5">
+          {QUICK_ACTIONS.map((action) => {
+            const Icon = action.icon;
+            return (
+              <button
+                key={action.id}
+                type="button"
+                disabled={loading}
+                onClick={() => sendMessage(action.prompt)}
+                title={action.prompt}
+                className="flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-2.5 py-2 text-left shadow-sm transition hover:border-violet-300 hover:bg-violet-50/40 disabled:opacity-50"
+              >
+                <div className={`shrink-0 rounded-lg p-1.5 ${action.accent}`}>
+                  <Icon className="h-3.5 w-3.5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold text-slate-800">{action.label}</p>
+                  <p className="truncate text-[10px] text-slate-500">{action.hint}</p>
+                </div>
+              </button>
+            );
+          })}
         </div>
 
         {/* Messages */}
