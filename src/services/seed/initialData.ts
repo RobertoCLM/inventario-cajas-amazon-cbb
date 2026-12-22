@@ -6,6 +6,7 @@ export const DEFAULT_CLOUD_CONFIG: CloudSyncConfig = {
   spreadsheetId: '',
   driveFolderId: '',
   driveRootFolderName: 'Inventario_Amazon_Cochabamba',
+  autoSyncDrive: true,
   autoCompressImages: true,
   maxImageDimensionPx: 800,
   imageQuality: 0.78,

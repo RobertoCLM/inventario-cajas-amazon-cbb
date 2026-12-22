@@ -2,9 +2,12 @@ import React from 'react';
 import {
   Boxes,
   ChevronDown,
+  Cloud,
   Download,
   FileText,
+  Loader2,
   Plus,
+  RefreshCw,
   Upload,
 } from 'lucide-react';
 import { useInventory } from '../../context/InventoryContext';
@@ -23,6 +26,10 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenQuickSale }) => {
     exportPdf,
     isExportingPdf,
     googleSession,
+    driveAutoSyncStatus,
+    isGoogleBusy,
+    pullLatestFromDrive,
+    connectGoogleDrive,
   } = useInventory();
 
   return (
@@ -61,17 +68,49 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenQuickSale }) => {
             <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-slate-400" />
           </div>
 
-          {googleSession && (
+          {googleSession ? (
+            <div className="hidden items-center divide-x divide-emerald-200 overflow-hidden rounded-full bg-emerald-50 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200 md:inline-flex">
+              <button
+                type="button"
+                onClick={() => setActiveTab('cloud')}
+                title={`Conectado a Google Drive (${googleSession.user.email})`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 hover:bg-emerald-100/60"
+              >
+                {driveAutoSyncStatus === 'saving' || driveAutoSyncStatus === 'pulling' ? (
+                  <Loader2 className="h-3 w-3 animate-spin text-emerald-600" />
+                ) : (
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                )}
+                <span>
+                  {driveAutoSyncStatus === 'saving'
+                    ? 'Guardando...'
+                    : driveAutoSyncStatus === 'pulling'
+                      ? 'Sincronizando...'
+                      : 'Drive auto-sync'}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={isGoogleBusy}
+                onClick={() => pullLatestFromDrive()}
+                title="Traer últimos cambios y fotos desde Google Drive (otro dispositivo o Usuario 2)"
+                className="px-2 py-1 text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${isGoogleBusy ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+          ) : state.cloudConfig.googleClientId ? (
             <button
               type="button"
-              onClick={() => setActiveTab('cloud')}
-              title={`Conectado a Google Drive (${googleSession.user.email})`}
-              className="hidden items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200 xl:inline-flex"
+              disabled={isGoogleBusy}
+              onClick={() => connectGoogleDrive()}
+              title="Conectar tu cuenta de Google Drive y sincronizar datos + fotos"
+              className="hidden items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200 transition hover:bg-amber-100 md:inline-flex"
             >
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-              Drive conectado
+              <Cloud className="h-3 w-3" />
+              <span>Conectar Drive</span>
             </button>
-          )}
+          ) : null}
         </div>
 
         {/* Right: Minimalist unified action bar */}

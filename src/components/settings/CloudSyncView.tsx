@@ -21,8 +21,10 @@ import {
   LogOut,
   RefreshCw,
   RotateCcw,
+  Share2,
   Table2,
   Upload,
+  Users,
 } from 'lucide-react';
 import { useInventory } from '../../context/InventoryContext';
 import { getLocalStorageUsageBytes } from '../../services/storage/localStorageRepo';
@@ -36,11 +38,14 @@ export const CloudSyncView: React.FC = () => {
     photos,
     googleSession,
     isGoogleBusy,
+    driveAutoSyncStatus,
     driveExportables,
     photoSyncProgress,
     connectGoogleDrive,
     disconnectGoogleDrive,
     refreshDriveExportables,
+    pullLatestFromDrive,
+    getSharedInviteLink,
     uploadExcelToDrive,
     uploadPdfToDrive,
     downloadExportableFromDrive,
@@ -67,6 +72,18 @@ export const CloudSyncView: React.FC = () => {
   const [compressionTest, setCompressionTest] = useState<CompressedImageResult | null>(null);
   const [showSetupGuide, setShowSetupGuide] = useState(!state.cloudConfig.googleClientId);
   const [copiedOrigin, setCopiedOrigin] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+
+  const inviteLink = getSharedInviteLink();
+  const activeFolderId = googleSession?.rootFolderId || state.cloudConfig.driveFolderId;
+
+  const copyInviteLink = () => {
+    if (!inviteLink) return;
+    navigator.clipboard?.writeText(inviteLink).then(() => {
+      setCopiedInvite(true);
+      window.setTimeout(() => setCopiedInvite(false), 2500);
+    });
+  };
 
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173';
 
@@ -181,6 +198,42 @@ export const CloudSyncView: React.FC = () => {
         {/* Connected Quick Actions Bar */}
         {googleSession && (
           <div className="mt-5 space-y-4 border-t border-slate-100 pt-4">
+            {/* Auto-Sync Status Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200/80 bg-emerald-50/50 px-3.5 py-2.5 text-xs">
+              <label className="flex cursor-pointer items-center gap-2 font-semibold text-emerald-950">
+                <input
+                  type="checkbox"
+                  checked={state.cloudConfig.autoSyncDrive}
+                  onChange={(e) => updateCloudConfig({ autoSyncDrive: e.target.checked })}
+                  className="h-4 w-4 rounded border-emerald-400 text-emerald-600"
+                />
+                <span>
+                  Auto-guardado en Google Drive activo (guarda cambios y fotos nuevas automáticamente)
+                </span>
+              </label>
+
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-semibold text-emerald-800">
+                  {driveAutoSyncStatus === 'saving'
+                    ? 'Guardando en Drive...'
+                    : driveAutoSyncStatus === 'pulling'
+                      ? 'Sincronizando...'
+                      : driveAutoSyncStatus === 'error'
+                        ? 'Error de sync'
+                        : 'Al día'}
+                </span>
+                <button
+                  type="button"
+                  disabled={isGoogleBusy}
+                  onClick={pullLatestFromDrive}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-50 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3 w-3 ${isGoogleBusy ? 'animate-spin' : ''}`} />
+                  Traer cambios ahora
+                </button>
+              </div>
+            </div>
+
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
@@ -249,7 +302,11 @@ export const CloudSyncView: React.FC = () => {
             {photoSyncProgress && (
               <div className="rounded-xl border border-brand-200 bg-brand-50 p-3 text-xs text-brand-900">
                 <div className="flex justify-between font-semibold">
-                  <span>Subiendo fotos comprimidas a Google Drive...</span>
+                  <span>
+                    {photoSyncProgress.phase === 'download'
+                      ? 'Descargando fotos nuevas desde Google Drive...'
+                      : 'Subiendo fotos comprimidas a Google Drive...'}
+                  </span>
                   <span>
                     {photoSyncProgress.done} / {photoSyncProgress.total}
                   </span>
@@ -339,6 +396,69 @@ export const CloudSyncView: React.FC = () => {
             </div>
           </div>
         )}
+      </div>
+
+      {/* 2-User Shared Google Drive Access Card */}
+      <div className="rounded-2xl border border-indigo-200/80 bg-indigo-50/40 p-5 shadow-sm">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+          <div className="flex items-start gap-3">
+            <div className="rounded-xl bg-indigo-100 p-2 text-indigo-700">
+              <Users className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-indigo-950">
+                Acceso Compartido para 2 Usuarios (2 Cuentas de Google Drive)
+              </h2>
+              <p className="mt-0.5 text-xs text-indigo-900/80">
+                Ambos usuarios pueden iniciar sesión con <strong>su propia cuenta de Gmail</strong> y ver/editar exactamente el mismo inventario, ventas, abonos y fotos en la misma carpeta de Google Drive.
+              </p>
+            </div>
+          </div>
+
+          <div className="inline-flex shrink-0 flex-wrap items-center gap-2">
+            {activeFolderId && (
+              <a
+                href={`https://drive.google.com/drive/folders/${activeFolderId}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                Abrir carpeta para compartir
+              </a>
+            )}
+            <button
+              type="button"
+              disabled={!inviteLink}
+              onClick={copyInviteLink}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-45"
+              title={
+                inviteLink
+                  ? 'Envía este enlace por WhatsApp al Usuario 2'
+                  : 'Conecta primero tu Google Drive para generar el enlace compartido'
+              }
+            >
+              {copiedInvite ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedInvite ? '¡Enlace copiado!' : 'Copiar Enlace para Usuario 2'}
+            </button>
+          </div>
+        </div>
+
+        <ol className="mt-3 list-decimal space-y-1 pl-5 text-xs text-indigo-950/90">
+          <li>
+            <strong>Usuario 1 (Dueño):</strong> Conecta su cuenta arriba (esto crea la carpeta{' '}
+            <code>/{driveRootFolderName}</code>). Luego abre la carpeta en Drive →{' '}
+            <strong>Compartir</strong> → agrega el correo Gmail del <strong>Usuario 2</strong> con rol{' '}
+            <strong>Editor</strong> (y agrega ese mismo correo en <em>Usuarios de prueba</em> en Google Cloud Console).
+          </li>
+          <li>
+            <strong>Enviar acceso:</strong> Haz clic en <strong>Copiar Enlace para Usuario 2</strong> y mándaselo por WhatsApp.
+          </li>
+          <li>
+            <strong>Usuario 2:</strong> Abre el enlace en su celular/PC y toca{' '}
+            <strong>Conectar con mi cuenta de Google</strong>. La app descarga automáticamente todas las cajas, ventas, abonos y fotos compartidas, y guarda sus cambios en la misma carpeta.
+          </li>
+        </ol>
       </div>
 
       {/* Collapsible 5-Minute Google Client ID Setup Guide */}

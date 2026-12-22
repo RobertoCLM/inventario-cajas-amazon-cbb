@@ -1,5 +1,6 @@
 import { AppState, Box, Product, Sale } from '../../types/inventory';
 import { StoredPhotoRecord } from './interfaces';
+import { buildCanonicalPhotoKey } from './indexedDbPhotos';
 import { GOOGLE_SHEETS_SCHEMA } from './googleCloudStub';
 
 export interface GoogleUserProfile {
@@ -13,6 +14,7 @@ export interface GoogleSession {
   expiresAt: number;
   user: GoogleUserProfile;
   rootFolderId?: string;
+  rootFolderUrl?: string;
   exportablesFolderId?: string;
   fotosFolderId?: string;
   respaldosFolderId?: string;
@@ -27,13 +29,25 @@ export interface DriveFileItem {
   webViewLink?: string;
 }
 
+export interface SharedInvitePayload {
+  clientId: string;
+  driveFolderId: string;
+  spreadsheetId?: string;
+  driveRootFolderName?: string;
+}
+
 const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
 const SHEETS_API = 'https://sheets.googleapis.com/v4/spreadsheets';
 
+/**
+ * Full `drive` + `spreadsheets` scopes allow 2+ Google accounts to read & write
+ * the EXACT SAME shared Google Drive folder (Usuario 1 shares the folder as Editor
+ * with Usuario 2, and both access the same Exportables/, Fotos/, Respaldos/ and Sheet).
+ */
 const OAUTH_SCOPES = [
-  'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/drive',
   'https://www.googleapis.com/auth/spreadsheets',
   'https://www.googleapis.com/auth/userinfo.email',
   'https://www.googleapis.com/auth/userinfo.profile',
@@ -157,7 +171,7 @@ export async function signInWithGoogle(
     picture?: string;
   };
 
-  // Ensure standard Drive folder hierarchy: /{RootFolder}/Exportables, /Fotos, /Respaldos
+  // Use shared/configured root folder ID if provided, otherwise find or create root folder
   const rootFolderId = configuredRootFolderId?.trim()
     ? configuredRootFolderId.trim()
     : await ensureDriveFolder(accessToken, rootFolderName || 'Inventario_Amazon_Cochabamba');
@@ -177,6 +191,7 @@ export async function signInWithGoogle(
       picture: userJson.picture,
     },
     rootFolderId,
+    rootFolderUrl: `https://drive.google.com/drive/folders/${rootFolderId}`,
     exportablesFolderId,
     fotosFolderId,
     respaldosFolderId,
@@ -192,7 +207,7 @@ export function revokeGoogleSession(accessToken: string) {
   }
 }
 
-/** Finds an existing Drive folder by name (optionally inside parentId) or creates it */
+/** Finds an existing Drive folder by name (supports Shared Folders & My Drive) or creates it */
 export async function ensureDriveFolder(
   accessToken: string,
   folderName: string,
@@ -203,7 +218,7 @@ export async function ensureDriveFolder(
   const q = `mimeType='application/vnd.google-apps.folder' and name='${escapedName}' and trashed=false${parentClause}`;
 
   const searchRes = await googleFetch(
-    `${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id,name)&pageSize=5`,
+    `${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id,name)&pageSize=5&includeItemsFromAllDrives=true&supportsAllDrives=true`,
     accessToken
   );
   const searchData = (await searchRes.json()) as { files?: Array<{ id: string }> };
@@ -211,15 +226,19 @@ export async function ensureDriveFolder(
     return searchData.files[0].id;
   }
 
-  const createRes = await googleFetch(`${DRIVE_API}/files?fields=id`, accessToken, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name: folderName,
-      mimeType: 'application/vnd.google-apps.folder',
-      ...(parentId ? { parents: [parentId] } : {}),
-    }),
-  });
+  const createRes = await googleFetch(
+    `${DRIVE_API}/files?fields=id&supportsAllDrives=true`,
+    accessToken,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: folderName,
+        mimeType: 'application/vnd.google-apps.folder',
+        ...(parentId ? { parents: [parentId] } : {}),
+      }),
+    }
+  );
   const created = (await createRes.json()) as { id: string };
   return created.id;
 }
@@ -241,7 +260,7 @@ export async function uploadBlobToDrive(
     const escaped = params.fileName.replace(/'/g, "\\'");
     const q = `name='${escaped}' and '${params.folderId}' in parents and trashed=false`;
     const findRes = await googleFetch(
-      `${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id)&pageSize=1`,
+      `${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id)&pageSize=1&includeItemsFromAllDrives=true&supportsAllDrives=true`,
       accessToken
     );
     const found = (await findRes.json()) as { files?: Array<{ id: string }> };
@@ -267,8 +286,8 @@ export async function uploadBlobToDrive(
   );
 
   const endpoint = existingFileId
-    ? `${DRIVE_UPLOAD_API}/files/${existingFileId}?uploadType=multipart&fields=id,name,mimeType,size,modifiedTime,webViewLink`
-    : `${DRIVE_UPLOAD_API}/files?uploadType=multipart&fields=id,name,mimeType,size,modifiedTime,webViewLink`;
+    ? `${DRIVE_UPLOAD_API}/files/${existingFileId}?uploadType=multipart&supportsAllDrives=true&fields=id,name,mimeType,size,modifiedTime,webViewLink`
+    : `${DRIVE_UPLOAD_API}/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,mimeType,size,modifiedTime,webViewLink`;
 
   const res = await googleFetch(endpoint, accessToken, {
     method: existingFileId ? 'PATCH' : 'POST',
@@ -279,17 +298,31 @@ export async function uploadBlobToDrive(
   return (await res.json()) as DriveFileItem;
 }
 
-/** Lists files inside a Drive folder (e.g., Exportables/) ordered by newest first */
+/** Lists files inside a Drive folder ordered by newest first */
 export async function listDriveFolderFiles(
   accessToken: string,
   folderId: string
 ): Promise<DriveFileItem[]> {
   const q = `'${folderId}' in parents and trashed=false and mimeType!='application/vnd.google-apps.folder'`;
   const res = await googleFetch(
-    `${DRIVE_API}/files?q=${encodeURIComponent(q)}&orderBy=modifiedTime desc&pageSize=40&fields=files(id,name,mimeType,size,modifiedTime,webViewLink)`,
+    `${DRIVE_API}/files?q=${encodeURIComponent(q)}&orderBy=modifiedTime desc&pageSize=100&includeItemsFromAllDrives=true&supportsAllDrives=true&fields=files(id,name,mimeType,size,modifiedTime,webViewLink)`,
     accessToken
   );
   const json = (await res.json()) as { files?: DriveFileItem[] };
+  return json.files ?? [];
+}
+
+/** Lists subfolders inside a Drive folder (e.g., box folders inside Fotos/) */
+async function listDriveSubfolders(
+  accessToken: string,
+  parentFolderId: string
+): Promise<Array<{ id: string; name: string }>> {
+  const q = `'${parentFolderId}' in parents and trashed=false and mimeType='application/vnd.google-apps.folder'`;
+  const res = await googleFetch(
+    `${DRIVE_API}/files?q=${encodeURIComponent(q)}&pageSize=100&includeItemsFromAllDrives=true&supportsAllDrives=true&fields=files(id,name)`,
+    accessToken
+  );
+  const json = (await res.json()) as { files?: Array<{ id: string; name: string }> };
   return json.files ?? [];
 }
 
@@ -298,29 +331,109 @@ export async function downloadDriveFileBlob(
   accessToken: string,
   fileId: string
 ): Promise<Blob> {
-  const res = await googleFetch(`${DRIVE_API}/files/${fileId}?alt=media`, accessToken);
+  const res = await googleFetch(
+    `${DRIVE_API}/files/${fileId}?alt=media&supportsAllDrives=true`,
+    accessToken
+  );
   return await res.blob();
 }
 
-/** Uploads all local compressed product photos into /{RootFolder}/Fotos/{boxCode}/{productCode}.webp */
-export async function syncPhotosToGoogleDrive(
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(String(reader.result ?? ''));
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+/** Uploads a single compressed product photo immediately to /{RootFolder}/Fotos/{boxCode}/{fileName} */
+export async function uploadSinglePhotoToDrive(
   accessToken: string,
   fotosRootFolderId: string,
-  photos: Map<string, StoredPhotoRecord>,
-  onProgress?: (done: number, total: number) => void
-): Promise<{ uploaded: number }> {
-  const records = Array.from(photos.values());
-  const boxFolderCache = new Map<string, string>();
+  record: StoredPhotoRecord
+): Promise<DriveFileItem> {
+  const boxFolderId = await ensureDriveFolder(accessToken, record.boxCode, fotosRootFolderId);
+  const blob = await (await fetch(record.dataUrl)).blob();
+  return uploadBlobToDrive(accessToken, {
+    blob,
+    fileName: record.fileName || `${record.productCode}.webp`,
+    mimeType: blob.type || 'image/webp',
+    folderId: boxFolderId,
+    overwriteExisting: true,
+  });
+}
+
+/**
+ * Bidirectional photo sync between local IndexedDB and Google Drive /Fotos/{boxCode}/:
+ * 1. Downloads any photos present in Drive that are missing locally (e.g., snapped on phone or by Usuario 2).
+ * 2. Uploads any local photos that are missing in Drive.
+ */
+export async function syncPhotosBidirectionalWithDrive(
+  accessToken: string,
+  fotosRootFolderId: string,
+  localPhotos: Map<string, StoredPhotoRecord>,
+  onSaveLocalPhoto: (rec: StoredPhotoRecord) => Promise<void>,
+  onProgress?: (done: number, total: number, phase: 'download' | 'upload') => void
+): Promise<{ downloaded: number; uploaded: number }> {
+  const boxFolders = await listDriveSubfolders(accessToken, fotosRootFolderId);
+  const remoteKeySet = new Set<string>();
+  const toDownload: Array<{
+    boxCode: string;
+    productCode: string;
+    key: string;
+    file: DriveFileItem;
+  }> = [];
+
+  for (const bf of boxFolders) {
+    const files = await listDriveFolderFiles(accessToken, bf.id);
+    for (const f of files) {
+      const productCode = f.name.replace(/\.(webp|jpg|jpeg|png)$/i, '');
+      const key = buildCanonicalPhotoKey(bf.name, productCode);
+      remoteKeySet.add(key);
+      if (!localPhotos.has(key)) {
+        toDownload.push({ boxCode: bf.name, productCode, key, file: f });
+      }
+    }
+  }
+
+  let downloaded = 0;
+  for (let i = 0; i < toDownload.length; i++) {
+    const item = toDownload[i];
+    try {
+      const blob = await downloadDriveFileBlob(accessToken, item.file.id);
+      const dataUrl = await blobToDataUrl(blob);
+      const rec: StoredPhotoRecord = {
+        key: item.key,
+        boxCode: item.boxCode,
+        productCode: item.productCode,
+        fileName: item.file.name,
+        dataUrl,
+        sizeBytes: blob.size,
+        width: 0,
+        height: 0,
+        updatedAt: item.file.modifiedTime || new Date().toISOString(),
+      };
+      await onSaveLocalPhoto(rec);
+      downloaded++;
+      onProgress?.(downloaded, toDownload.length, 'download');
+    } catch (err) {
+      console.warn(`No se pudo descargar foto ${item.key} desde Drive:`, err);
+    }
+  }
+
+  // Upload local photos that don't yet exist in Drive
+  const toUpload = Array.from(localPhotos.values()).filter((rec) => !remoteKeySet.has(rec.key));
+  const boxFolderCache = new Map<string, string>(boxFolders.map((bf) => [bf.name, bf.id]));
   let uploaded = 0;
 
-  for (let i = 0; i < records.length; i++) {
-    const rec = records[i];
+  for (let i = 0; i < toUpload.length; i++) {
+    const rec = toUpload[i];
     let boxFolderId = boxFolderCache.get(rec.boxCode);
     if (!boxFolderId) {
       boxFolderId = await ensureDriveFolder(accessToken, rec.boxCode, fotosRootFolderId);
       boxFolderCache.set(rec.boxCode, boxFolderId);
     }
-
     const blob = await (await fetch(rec.dataUrl)).blob();
     await uploadBlobToDrive(accessToken, {
       blob,
@@ -329,12 +442,11 @@ export async function syncPhotosToGoogleDrive(
       folderId: boxFolderId,
       overwriteExisting: true,
     });
-
     uploaded++;
-    onProgress?.(uploaded, records.length);
+    onProgress?.(uploaded, toUpload.length, 'upload');
   }
 
-  return { uploaded };
+  return { downloaded, uploaded };
 }
 
 const SYNC_STATE_FILENAME = 'cajas_amazon_cbb_sync.json';
@@ -355,21 +467,51 @@ export async function saveAppStateToDrive(
   });
 }
 
-/** Loads the latest app state snapshot from Google Drive (for PC <-> Mobile sync) */
+/** Loads the latest app state snapshot & its modifiedTime from Google Drive */
 export async function loadAppStateFromDrive(
   accessToken: string,
   respaldosFolderId: string
-): Promise<string | null> {
+): Promise<{ jsonText: string; modifiedTime?: string } | null> {
   const q = `name='${SYNC_STATE_FILENAME}' and '${respaldosFolderId}' in parents and trashed=false`;
   const res = await googleFetch(
-    `${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id)&pageSize=1`,
+    `${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id,modifiedTime)&pageSize=1&includeItemsFromAllDrives=true&supportsAllDrives=true`,
     accessToken
   );
-  const json = (await res.json()) as { files?: Array<{ id: string }> };
+  const json = (await res.json()) as { files?: Array<{ id: string; modifiedTime?: string }> };
   if (!json.files || json.files.length === 0) return null;
 
   const blob = await downloadDriveFileBlob(accessToken, json.files[0].id);
-  return await blob.text();
+  return {
+    jsonText: await blob.text(),
+    modifiedTime: json.files[0].modifiedTime,
+  };
+}
+
+/**
+ * Generates a shareable invite link (#sync=...) so Usuario 2 can open the app on their phone/PC
+ * and connect their own Google account directly to the same shared Drive folder & Sheet.
+ */
+export function buildSharedInviteUrl(payload: SharedInvitePayload): string {
+  const json = JSON.stringify(payload);
+  const encoded = btoa(unescape(encodeURIComponent(json)));
+  const base = `${window.location.origin}${window.location.pathname}`;
+  return `${base}#sync=${encoded}`;
+}
+
+/** Parses a #sync=... invite hash if present in the URL */
+export function parseSharedInviteFromHash(): SharedInvitePayload | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const hash = window.location.hash || '';
+    if (!hash.startsWith('#sync=')) return null;
+    const raw = hash.slice('#sync='.length);
+    const json = decodeURIComponent(escape(atob(raw)));
+    const parsed = JSON.parse(json) as SharedInvitePayload;
+    if (!parsed || !parsed.clientId || !parsed.driveFolderId) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -395,7 +537,6 @@ export async function syncTablesToGoogleSheets(
     const created = (await createRes.json()) as { spreadsheetId: string };
     spreadsheetId = created.spreadsheetId;
   } else {
-    // Ensure required tabs exist in existing spreadsheet
     const metaRes = await googleFetch(
       `${SHEETS_API}/${spreadsheetId}?fields=sheets.properties.title`,
       accessToken
@@ -483,12 +624,16 @@ export async function syncTablesToGoogleSheets(
     ),
   ];
 
-  // Clear old values then write fresh rows
   await googleFetch(`${SHEETS_API}/${spreadsheetId}/values:batchClear`, accessToken, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      ranges: ['Cajas!A1:Z5000', 'Productos!A1:Z5000', 'Ventas_y_Abonos!A1:Z5000', 'Historial_Abonos!A1:Z5000'],
+      ranges: [
+        'Cajas!A1:Z5000',
+        'Productos!A1:Z5000',
+        'Ventas_y_Abonos!A1:Z5000',
+        'Historial_Abonos!A1:Z5000',
+      ],
     }),
   });
 

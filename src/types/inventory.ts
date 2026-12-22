@@ -93,15 +93,19 @@ export interface CloudSyncConfig {
   spreadsheetId: string;
   driveFolderId: string;
   driveRootFolderName: string;
+  autoSyncDrive: boolean;
   autoCompressImages: boolean;
   maxImageDimensionPx: number;
   imageQuality: number; // 0.4 - 0.95
   lastLocalSaveAt?: string;
   lastCloudSyncAt?: string;
+  lastSyncedByEmail?: string;
 }
 
 export interface AppState {
   version: number;
+  updatedAt?: string;
+  updatedBy?: string;
   boxes: Box[];
   products: Product[];
   sales: Sale[];

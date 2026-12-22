@@ -36,17 +36,20 @@ import {
   PdfReportType,
 } from '../services/pdf/pdfService';
 import {
+  buildSharedInviteUrl,
   downloadDriveFileBlob,
   DriveFileItem,
   GoogleSession,
   listDriveFolderFiles,
   loadAppStateFromDrive,
+  parseSharedInviteFromHash,
   revokeGoogleSession,
   saveAppStateToDrive,
   signInWithGoogle,
-  syncPhotosToGoogleDrive,
+  syncPhotosBidirectionalWithDrive,
   syncTablesToGoogleSheets,
   uploadBlobToDrive,
+  uploadSinglePhotoToDrive,
 } from '../services/storage/googleDriveService';
 import {
   DEFAULT_CLOUD_CONFIG,
@@ -162,11 +165,14 @@ interface InventoryContextValue {
   // Live Google Drive & Sheets integration
   googleSession: GoogleSession | null;
   isGoogleBusy: boolean;
+  driveAutoSyncStatus: 'idle' | 'saving' | 'pulling' | 'synced' | 'error';
   driveExportables: DriveFileItem[];
-  photoSyncProgress: { done: number; total: number } | null;
+  photoSyncProgress: { done: number; total: number; phase?: 'download' | 'upload' } | null;
   connectGoogleDrive: (clientIdOverride?: string) => Promise<void>;
   disconnectGoogleDrive: () => void;
   refreshDriveExportables: () => Promise<void>;
+  pullLatestFromDrive: () => Promise<void>;
+  getSharedInviteLink: () => string | null;
   uploadExcelToDrive: (boxId?: string | 'ALL') => Promise<void>;
   uploadPdfToDrive: (opts?: {
     boxId?: string | 'ALL';
@@ -202,12 +208,23 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [googleSession, setGoogleSession] = useState<GoogleSession | null>(null);
   const [isGoogleBusy, setIsGoogleBusy] = useState(false);
+  const [driveAutoSyncStatus, setDriveAutoSyncStatus] = useState<
+    'idle' | 'saving' | 'pulling' | 'synced' | 'error'
+  >('idle');
   const [driveExportables, setDriveExportables] = useState<DriveFileItem[]>([]);
-  const [photoSyncProgress, setPhotoSyncProgress] = useState<{ done: number; total: number } | null>(
-    null
-  );
+  const [photoSyncProgress, setPhotoSyncProgress] = useState<{
+    done: number;
+    total: number;
+    phase?: 'download' | 'upload';
+  } | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const hydratedRef = useRef(false);
+  const suppressAutoSaveRef = useRef(false);
+  const lastSavedSignatureRef = useRef('');
+  const stateRef = useRef<AppState>(state);
+  stateRef.current = state;
+  const photosRef = useRef<Map<string, StoredPhotoRecord>>(photos);
+  photosRef.current = photos;
 
   const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
     const id = createId('toast');
@@ -340,23 +357,65 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         if (!active) return;
         setPhotos(savedPhotos);
 
+        // Check if opened via Usuario 2 magic shared-folder invite link (#sync=...)
+        const invite = parseSharedInviteFromHash();
+        if (invite) {
+          window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+        }
+
+        const applyInvitePatch = (cfg: CloudSyncConfig): CloudSyncConfig =>
+          invite
+            ? {
+                ...cfg,
+                googleClientId: invite.clientId,
+                driveFolderId: invite.driveFolderId,
+                spreadsheetId: invite.spreadsheetId || cfg.spreadsheetId,
+                driveRootFolderName: invite.driveRootFolderName || cfg.driveRootFolderName,
+                autoSyncDrive: true,
+              }
+            : cfg;
+
         if (savedState && savedState.products.length > 0) {
           const synced = syncProductsAndSales(savedState.products, savedState.sales ?? []);
           setState({
             ...EMPTY_APP_STATE,
             ...savedState,
-            cloudConfig: { ...DEFAULT_CLOUD_CONFIG, ...(savedState.cloudConfig ?? {}) },
+            cloudConfig: applyInvitePatch({
+              ...DEFAULT_CLOUD_CONFIG,
+              ...(savedState.cloudConfig ?? {}),
+            }),
             products: synced.products,
             sales: synced.sales,
             auditLogs: [...synced.fixes, ...(savedState.auditLogs ?? [])].slice(0, 60),
           });
           hydratedRef.current = true;
+          if (invite) {
+            setActiveTab('cloud');
+            pushToast({
+              type: 'success',
+              title: 'Carpeta compartida de Google Drive configurada',
+              detail: 'Toca "Conectar con mi cuenta de Google" para cargar el inventario compartido.',
+            });
+          }
           setIsBooting(false);
         } else {
-          // First run: hydrate default boxes and auto-import both real Excel files from /samples/
+          // First run: hydrate default boxes; if invite link was used, still keep config ready
           hydratedRef.current = true;
-          setState(EMPTY_APP_STATE);
-          await loadWorkspaceSamples(false);
+          const initialWithInvite: AppState = {
+            ...EMPTY_APP_STATE,
+            cloudConfig: applyInvitePatch(DEFAULT_CLOUD_CONFIG),
+          };
+          setState(initialWithInvite);
+          if (invite) {
+            setActiveTab('cloud');
+            pushToast({
+              type: 'success',
+              title: 'Invitación de Drive compartida recibida',
+              detail: 'Conecta tu cuenta de Google para descargar automáticamente las cajas, ventas y fotos compartidas.',
+            });
+          } else {
+            await loadWorkspaceSamples(false);
+          }
           if (active) setIsBooting(false);
         }
       } catch (err) {
@@ -378,6 +437,57 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       console.error('No se pudo guardar estado local:', err);
     });
   }, [state]);
+
+  // Automatic debounced save to Google Drive whenever data changes while connected
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    if (!googleSession || !googleSession.respaldosFolderId) return;
+    if (!state.cloudConfig.autoSyncDrive) return;
+    if (Date.now() > googleSession.expiresAt) return;
+
+    const dataSignature = JSON.stringify({
+      boxes: state.boxes,
+      products: state.products,
+      sales: state.sales,
+    });
+
+    if (suppressAutoSaveRef.current) {
+      suppressAutoSaveRef.current = false;
+      lastSavedSignatureRef.current = dataSignature;
+      return;
+    }
+
+    if (dataSignature === lastSavedSignatureRef.current) return;
+
+    setDriveAutoSyncStatus('saving');
+    const timer = window.setTimeout(async () => {
+      try {
+        const nowIso = new Date().toISOString();
+        const snapshotToSave: AppState = {
+          ...stateRef.current,
+          updatedAt: nowIso,
+          updatedBy: googleSession.user.email,
+          cloudConfig: {
+            ...stateRef.current.cloudConfig,
+            lastCloudSyncAt: nowIso,
+            lastSyncedByEmail: googleSession.user.email,
+          },
+        };
+        await saveAppStateToDrive(
+          googleSession.accessToken,
+          googleSession.respaldosFolderId!,
+          snapshotToSave
+        );
+        lastSavedSignatureRef.current = dataSignature;
+        setDriveAutoSyncStatus('synced');
+      } catch (err) {
+        console.error('Auto-guardado en Drive falló:', err);
+        setDriveAutoSyncStatus('error');
+      }
+    }, 2400);
+
+    return () => window.clearTimeout(timer);
+  }, [googleSession, state.boxes, state.cloudConfig.autoSyncDrive, state.products, state.sales]);
 
   const saveBox = useCallback(
     (box: Box) => {
@@ -518,14 +628,28 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         next.set(key, record);
         return next;
       });
+      // If connected to Google Drive with auto-sync, upload photo immediately in background
+      if (
+        googleSession?.fotosFolderId &&
+        stateRef.current.cloudConfig.autoSyncDrive &&
+        Date.now() < googleSession.expiresAt
+      ) {
+        uploadSinglePhotoToDrive(
+          googleSession.accessToken,
+          googleSession.fotosFolderId,
+          record
+        ).catch((err) => console.warn('No se pudo subir foto en segundo plano a Drive:', err));
+      }
       pushToast({
         type: 'success',
         title: `Foto optimizada (${stats.savingsPercent}% menos peso)`,
-        detail: `Guardada como ${key}.webp (${Math.round(stats.compressedSizeBytes / 1024)} KB)`,
+        detail: googleSession?.fotosFolderId
+          ? `Guardada localmente y subida a Drive (${key}.webp)`
+          : `Guardada como ${key}.webp (${Math.round(stats.compressedSizeBytes / 1024)} KB)`,
       });
       return { record, stats };
     },
-    [pushToast, state.cloudConfig.imageQuality, state.cloudConfig.maxImageDimensionPx]
+    [googleSession, pushToast, state.cloudConfig.imageQuality, state.cloudConfig.maxImageDimensionPx]
   );
 
   const removeProductPhoto = useCallback(async (productId: string) => {
@@ -952,10 +1076,86 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   }, [ensureActiveGoogleSession, pushToast]);
 
+  const runBidirectionalPhotoSync = useCallback(
+    async (session: GoogleSession) => {
+      if (!session.fotosFolderId) return { downloaded: 0, uploaded: 0 };
+      const res = await syncPhotosBidirectionalWithDrive(
+        session.accessToken,
+        session.fotosFolderId,
+        photosRef.current,
+        async (rec) => {
+          await photoStorage.savePhoto(rec);
+          setPhotos((prev) => {
+            const next = new Map(prev);
+            next.set(rec.key, rec);
+            return next;
+          });
+        },
+        (done, total, phase) => setPhotoSyncProgress({ done, total, phase })
+      );
+      setPhotoSyncProgress(null);
+      return res;
+    },
+    []
+  );
+
+  const pullLatestFromDrive = useCallback(async () => {
+    const session = ensureActiveGoogleSession();
+    if (!session?.respaldosFolderId) return;
+    setIsGoogleBusy(true);
+    setDriveAutoSyncStatus('pulling');
+    try {
+      const remote = await loadAppStateFromDrive(session.accessToken, session.respaldosFolderId);
+      let dataUpdated = false;
+      if (remote) {
+        const parsed = JSON.parse(remote.jsonText) as AppState;
+        const synced = syncProductsAndSales(parsed.products ?? [], parsed.sales ?? []);
+        suppressAutoSaveRef.current = true;
+        const nowIso = new Date().toISOString();
+        setState((prev) => ({
+          ...EMPTY_APP_STATE,
+          ...parsed,
+          updatedAt: parsed.updatedAt || remote.modifiedTime || nowIso,
+          cloudConfig: {
+            ...prev.cloudConfig,
+            spreadsheetId: parsed.cloudConfig?.spreadsheetId || prev.cloudConfig.spreadsheetId,
+            lastCloudSyncAt: nowIso,
+            lastSyncedByEmail: parsed.updatedBy || prev.cloudConfig.lastSyncedByEmail,
+          },
+          products: synced.products,
+          sales: synced.sales,
+        }));
+        dataUpdated = true;
+      }
+
+      const photoRes = await runBidirectionalPhotoSync(session);
+      if (session.exportablesFolderId) {
+        const files = await listDriveFolderFiles(session.accessToken, session.exportablesFolderId);
+        setDriveExportables(files);
+      }
+      setDriveAutoSyncStatus('synced');
+      pushToast({
+        type: 'success',
+        title: 'Sincronización con Google Drive completada',
+        detail: `${dataUpdated ? 'Tablas actualizadas • ' : ''}${photoRes.downloaded} fotos descargadas, ${photoRes.uploaded} fotos subidas.`,
+      });
+    } catch (err) {
+      setDriveAutoSyncStatus('error');
+      pushToast({
+        type: 'error',
+        title: 'Error actualizando desde Google Drive',
+        detail: err instanceof Error ? err.message : 'Intenta nuevamente.',
+      });
+    } finally {
+      setIsGoogleBusy(false);
+    }
+  }, [ensureActiveGoogleSession, pushToast, runBidirectionalPhotoSync]);
+
   const connectGoogleDrive = useCallback(
     async (clientIdOverride?: string) => {
       const clientId = (clientIdOverride ?? state.cloudConfig.googleClientId).trim();
       setIsGoogleBusy(true);
+      setDriveAutoSyncStatus('pulling');
       try {
         const session = await signInWithGoogle(
           clientId,
@@ -963,27 +1163,102 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           state.cloudConfig.driveFolderId || undefined
         );
         setGoogleSession(session);
-        setState((prev) => ({
-          ...prev,
-          cloudConfig: {
-            ...prev.cloudConfig,
-            provider: 'google_workspace',
-            googleClientId: clientId,
-            driveFolderId: session.rootFolderId ?? prev.cloudConfig.driveFolderId,
-          },
-        }));
 
+        // 1. Auto-pull latest data from Drive (or upload initial snapshot if Drive is empty)
+        let syncNote = 'Carpetas listas en tu Google Drive.';
+        if (session.respaldosFolderId) {
+          const remote = await loadAppStateFromDrive(
+            session.accessToken,
+            session.respaldosFolderId
+          );
+          const localState = stateRef.current;
+          const localTime = Date.parse(localState.updatedAt || localState.cloudConfig.lastLocalSaveAt || '0') || 0;
+
+          if (remote) {
+            const parsed = JSON.parse(remote.jsonText) as AppState;
+            const remoteTime =
+              Date.parse(parsed.updatedAt || remote.modifiedTime || '0') || Date.now();
+            const shouldLoadRemote =
+              localState.products.length === 0 || remoteTime >= localTime;
+
+            if (shouldLoadRemote) {
+              const synced = syncProductsAndSales(parsed.products ?? [], parsed.sales ?? []);
+              suppressAutoSaveRef.current = true;
+              const nowIso = new Date().toISOString();
+              setState((prev) => ({
+                ...EMPTY_APP_STATE,
+                ...parsed,
+                updatedAt: parsed.updatedAt || remote.modifiedTime || nowIso,
+                cloudConfig: {
+                  ...prev.cloudConfig,
+                  provider: 'google_workspace',
+                  googleClientId: clientId,
+                  driveFolderId: session.rootFolderId ?? prev.cloudConfig.driveFolderId,
+                  spreadsheetId: parsed.cloudConfig?.spreadsheetId || prev.cloudConfig.spreadsheetId,
+                  lastCloudSyncAt: nowIso,
+                  lastSyncedByEmail: parsed.updatedBy || session.user.email,
+                },
+                products: synced.products,
+                sales: synced.sales,
+              }));
+              syncNote = `Datos descargados desde Drive (${synced.products.length} ítems, ${synced.sales.length} ventas).`;
+            } else {
+              // Local has newer edits -> push them up
+              const nowIso = new Date().toISOString();
+              await saveAppStateToDrive(session.accessToken, session.respaldosFolderId, {
+                ...localState,
+                updatedAt: nowIso,
+                updatedBy: session.user.email,
+              });
+              syncNote = 'Tus cambios locales más recientes se guardaron en Drive.';
+            }
+          } else {
+            // First time connecting -> create initial cloud database file in Drive
+            const nowIso = new Date().toISOString();
+            await saveAppStateToDrive(session.accessToken, session.respaldosFolderId, {
+              ...localState,
+              updatedAt: nowIso,
+              updatedBy: session.user.email,
+            });
+            lastSavedSignatureRef.current = JSON.stringify({
+              boxes: localState.boxes,
+              products: localState.products,
+              sales: localState.sales,
+            });
+            setState((prev) => ({
+              ...prev,
+              updatedAt: nowIso,
+              updatedBy: session.user.email,
+              cloudConfig: {
+                ...prev.cloudConfig,
+                provider: 'google_workspace',
+                googleClientId: clientId,
+                driveFolderId: session.rootFolderId ?? prev.cloudConfig.driveFolderId,
+                lastCloudSyncAt: nowIso,
+                lastSyncedByEmail: session.user.email,
+              },
+            }));
+            syncNote = 'Base de datos inicial creada automáticamente en tu Google Drive.';
+          }
+        }
+
+        // 2. Auto-list Exportables/
         if (session.exportablesFolderId) {
           const files = await listDriveFolderFiles(session.accessToken, session.exportablesFolderId);
           setDriveExportables(files);
         }
 
+        // 3. Auto-sync photos bidirectionally (pull missing photos from Drive & upload new ones)
+        const photoRes = await runBidirectionalPhotoSync(session);
+        setDriveAutoSyncStatus('synced');
+
         pushToast({
           type: 'success',
-          title: `Conectado a Google Drive (${session.user.email})`,
-          detail: 'Carpetas Exportables/, Fotos/ y Respaldos/ listas en tu Drive.',
+          title: `Drive conectado (${session.user.email})`,
+          detail: `${syncNote} Fotos: ↓${photoRes.downloaded} / ↑${photoRes.uploaded}.`,
         });
       } catch (err) {
+        setDriveAutoSyncStatus('error');
         pushToast({
           type: 'error',
           title: 'No se pudo conectar con Google Drive',
@@ -993,8 +1268,32 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setIsGoogleBusy(false);
       }
     },
-    [pushToast, state.cloudConfig.driveFolderId, state.cloudConfig.driveRootFolderName, state.cloudConfig.googleClientId]
+    [
+      pushToast,
+      runBidirectionalPhotoSync,
+      state.cloudConfig.driveFolderId,
+      state.cloudConfig.driveRootFolderName,
+      state.cloudConfig.googleClientId,
+    ]
   );
+
+  const getSharedInviteLink = useCallback((): string | null => {
+    const clientId = state.cloudConfig.googleClientId.trim();
+    const driveFolderId = (googleSession?.rootFolderId || state.cloudConfig.driveFolderId).trim();
+    if (!clientId || !driveFolderId) return null;
+    return buildSharedInviteUrl({
+      clientId,
+      driveFolderId,
+      spreadsheetId: state.cloudConfig.spreadsheetId.trim() || undefined,
+      driveRootFolderName: state.cloudConfig.driveRootFolderName || 'Inventario_Amazon_Cochabamba',
+    });
+  }, [
+    googleSession?.rootFolderId,
+    state.cloudConfig.driveFolderId,
+    state.cloudConfig.driveRootFolderName,
+    state.cloudConfig.googleClientId,
+    state.cloudConfig.spreadsheetId,
+  ]);
 
   const disconnectGoogleDrive = useCallback(() => {
     if (googleSession) {
@@ -1131,39 +1430,29 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const syncAllPhotosToDrive = useCallback(async () => {
     const session = ensureActiveGoogleSession();
     if (!session?.fotosFolderId) return;
-    if (photos.size === 0) {
-      pushToast({ type: 'info', title: 'No hay fotos locales para sincronizar' });
-      return;
-    }
     setIsGoogleBusy(true);
-    setPhotoSyncProgress({ done: 0, total: photos.size });
     try {
-      const { uploaded } = await syncPhotosToGoogleDrive(
-        session.accessToken,
-        session.fotosFolderId,
-        photos,
-        (done, total) => setPhotoSyncProgress({ done, total })
-      );
+      const res = await runBidirectionalPhotoSync(session);
       setState((prev) => ({
         ...prev,
         cloudConfig: { ...prev.cloudConfig, lastCloudSyncAt: new Date().toISOString() },
       }));
       pushToast({
         type: 'success',
-        title: `${uploaded} fotos sincronizadas en Google Drive`,
-        detail: 'Guardadas por carpeta de caja y código de producto.',
+        title: 'Fotos sincronizadas con Google Drive',
+        detail: `${res.downloaded} descargadas de Drive • ${res.uploaded} subidas a Drive.`,
       });
     } catch (err) {
       pushToast({
         type: 'error',
-        title: 'Error sincronizando fotos a Drive',
+        title: 'Error sincronizando fotos con Drive',
         detail: err instanceof Error ? err.message : 'Intenta nuevamente.',
       });
     } finally {
       setIsGoogleBusy(false);
       setPhotoSyncProgress(null);
     }
-  }, [ensureActiveGoogleSession, photos, pushToast]);
+  }, [ensureActiveGoogleSession, pushToast, runBidirectionalPhotoSync]);
 
   const saveBackupToDrive = useCallback(async () => {
     const session = ensureActiveGoogleSession();
@@ -1196,8 +1485,8 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (!session?.respaldosFolderId) return;
     setIsGoogleBusy(true);
     try {
-      const jsonText = await loadAppStateFromDrive(session.accessToken, session.respaldosFolderId);
-      if (!jsonText) {
+      const remote = await loadAppStateFromDrive(session.accessToken, session.respaldosFolderId);
+      if (!remote) {
         pushToast({
           type: 'warning',
           title: 'Aún no existe un respaldo en tu Google Drive',
@@ -1205,8 +1494,9 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         });
         return;
       }
-      const parsed = JSON.parse(jsonText) as AppState;
+      const parsed = JSON.parse(remote.jsonText) as AppState;
       const synced = syncProductsAndSales(parsed.products ?? [], parsed.sales ?? []);
+      suppressAutoSaveRef.current = true;
       setState((prev) => ({
         ...EMPTY_APP_STATE,
         ...parsed,
@@ -1374,11 +1664,14 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       isExportingPdf,
       googleSession,
       isGoogleBusy,
+      driveAutoSyncStatus,
       driveExportables,
       photoSyncProgress,
       connectGoogleDrive,
       disconnectGoogleDrive,
       refreshDriveExportables,
+      pullLatestFromDrive,
+      getSharedInviteLink,
       uploadExcelToDrive,
       uploadPdfToDrive,
       downloadExportableFromDrive,
@@ -1421,11 +1714,14 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       isExportingPdf,
       googleSession,
       isGoogleBusy,
+      driveAutoSyncStatus,
       driveExportables,
       photoSyncProgress,
       connectGoogleDrive,
       disconnectGoogleDrive,
       refreshDriveExportables,
+      pullLatestFromDrive,
+      getSharedInviteLink,
       uploadExcelToDrive,
       uploadPdfToDrive,
       downloadExportableFromDrive,
