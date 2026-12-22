@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Boxes,
+  Calendar,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -29,6 +31,27 @@ const PAY_STATUS_BADGE: Record<SalePaymentStatus, string> = {
   'Sin Abonos': 'bg-rose-100 text-rose-800 border-rose-200',
 };
 
+function getDueBadge(fechaProximoPago: string | undefined, saldoPendiente: number) {
+  if (!fechaProximoPago || saldoPendiente <= 0) return null;
+  const today = new Date().toISOString().slice(0, 10);
+  if (fechaProximoPago < today) {
+    return {
+      label: `Vencido (${fechaProximoPago})`,
+      className: 'bg-rose-100 text-rose-800 ring-1 ring-rose-200',
+    };
+  }
+  if (fechaProximoPago === today) {
+    return {
+      label: `Cobrar HOY (${fechaProximoPago})`,
+      className: 'bg-amber-100 text-amber-900 ring-1 ring-amber-300',
+    };
+  }
+  return {
+    label: `Próx. pago: ${fechaProximoPago}`,
+    className: 'bg-slate-100 text-slate-600',
+  };
+}
+
 export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
   const {
     state,
@@ -43,10 +66,14 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
   const [paymentTargetSale, setPaymentTargetSale] = useState<Sale | null>(null);
   const [editingSale, setEditingSale] = useState<Sale | null>(null);
 
+  const boxMap = useMemo(() => new Map(state.boxes.map((b) => [b.id, b])), [state.boxes]);
+
   const filteredSales = useMemo(() => {
     return state.sales.filter((s) => {
-      if (selectedBoxId !== 'ALL' && !s.items.some((i) => i.boxId === selectedBoxId)) {
-        return false;
+      if (selectedBoxId !== 'ALL') {
+        const matchesItemBox = s.items.some((i) => i.boxId === selectedBoxId);
+        const matchesLoteBox = s.items.length === 0 && s.boxId === selectedBoxId;
+        if (!matchesItemBox && !matchesLoteBox) return false;
       }
       if (paymentFilter !== 'ALL' && s.estadoPago !== paymentFilter) return false;
       return true;
@@ -66,10 +93,10 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
       <div className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center">
         <div>
           <h1 className="text-lg font-extrabold text-slate-900">
-            Tabla Ventas_y_Abonos (Combos y Pagos Parciales)
+            Ventas, Combos y Lotes para Clientes (Cobros Parciales)
           </h1>
           <p className="text-xs text-slate-500">
-            Cada abono actualiza automáticamente el estado de los productos: Reservado → Entregado (Pago Parcial) → Vendido (100% pagado).
+            Controla ventas por ítem o <strong>Lotes para Cliente sin SKU específico</strong> con múltiples pagos (5 o más cuotas), fechas de pago y alertas de cobro.
           </p>
         </div>
 
@@ -78,7 +105,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
           className="inline-flex items-center gap-1.5 self-start rounded-xl bg-brand-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-brand-700 sm:self-auto"
         >
           <Plus className="h-4 w-4" />
-          Nueva Venta / Combo
+          Nueva Venta / Lote Cliente
         </button>
       </div>
 
@@ -86,7 +113,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between text-xs font-semibold uppercase text-slate-500">
-            <span>Total en Ventas Registradas</span>
+            <span>Total en Ventas y Lotes</span>
             <ShoppingBag className="h-4 w-4 text-brand-600" />
           </div>
           <p className="mt-2 text-2xl font-extrabold text-slate-900">
@@ -143,36 +170,58 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
           <div className="px-6 py-14 text-center">
             <ShoppingBag className="mx-auto h-10 w-10 text-slate-300" />
             <h3 className="mt-3 text-sm font-bold text-slate-800">
-              Aún no hay ventas o combos registrados en Ventas_y_Abonos
+              Aún no hay ventas ni lotes para clientes registrados
             </h3>
             <p className="mx-auto mt-1 max-w-md text-xs text-slate-500">
-              Crea una venta individual o selecciona varios ítems de tu inventario para armar un combo con pagos parciales por Efectivo, QR o Transferencia.
+              Puedes vender artículos específicos en combo o crear un <strong>Lote para Cliente</strong> sin SKU específico y llevar el control de 5 o más pagos parciales con fechas.
             </p>
             <button
               onClick={onOpenNewSale}
               className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-xs font-bold text-white hover:bg-brand-700"
             >
-              <Plus className="h-4 w-4" /> Registrar Primera Venta / Combo
+              <Plus className="h-4 w-4" /> Registrar Venta o Lote Cliente
             </button>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[980px] border-collapse text-left text-xs">
+            <table className="w-full min-w-[1040px] border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                  <th className="px-4 py-3">ID Venta</th>
+                  <th className="px-4 py-3">ID / Fecha</th>
                   <th className="px-4 py-3">Cliente</th>
-                  <th className="px-4 py-3">Ítems Incluidos</th>
-                  <th className="px-3 py-3 text-right">Total Venta</th>
-                  <th className="px-3 py-3 text-right">Total Pagado</th>
-                  <th className="px-3 py-3 text-right">Saldo Pendiente</th>
-                  <th className="px-3 py-3">Entrega / Pago</th>
+                  <th className="px-4 py-3">Ítems o Lote</th>
+                  <th className="px-3 py-3 text-right">Total</th>
+                  <th className="px-3 py-3 text-right">Pagado</th>
+                  <th className="px-3 py-3 text-right">Saldo</th>
+                  <th className="px-3 py-3">Estado y Próx. Cobro</th>
                   <th className="px-4 py-3 text-right">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredSales.map((sale) => {
                   const isExpanded = expandedSaleId === sale.id;
+                  const isLoteLibre = sale.tipoVenta === 'lote_libre' || sale.items.length === 0;
+                  const loteBox = sale.boxId ? boxMap.get(sale.boxId) : undefined;
+                  const dueBadge = getDueBadge(sale.fechaProximoPago, sale.saldoPendiente);
+                  const paidPct =
+                    sale.totalVenta > 0
+                      ? Math.min(100, Math.round((sale.totalPagado / sale.totalVenta) * 100))
+                      : 0;
+
+                  // Precompute running balance for payment timeline
+                  const sortedAbonos = [...sale.abonos].sort((a, b) =>
+                    a.fecha.localeCompare(b.fecha)
+                  );
+                  let runningPaid = 0;
+                  const abonosWithBalance = sortedAbonos.map((ab, idx) => {
+                    runningPaid = round2(runningPaid + ab.montoBs);
+                    return {
+                      ...ab,
+                      numero: idx + 1,
+                      saldoDespues: round2(Math.max(0, sale.totalVenta - runningPaid)),
+                    };
+                  });
+
                   return (
                     <React.Fragment key={sale.id}>
                       <tr className="hover:bg-slate-50/80">
@@ -188,23 +237,48 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                           )}
                         </td>
 
-                        <td className="max-w-[280px] px-4 py-3">
-                          <div className="flex flex-wrap gap-1">
-                            {sale.items.map((it) => (
-                              <span
-                                key={it.productId}
-                                className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700"
-                                title={`${it.nombre} — Asignado: ${formatBsCompact(it.precioAcordado)}`}
-                              >
-                                <span className="font-mono font-bold">{it.codigo}</span>
-                                <span className="max-w-[130px] truncate">{it.nombre}</span>
-                              </span>
-                            ))}
-                          </div>
-                          {sale.items.length > 1 && (
-                            <span className="mt-1 inline-block text-[10px] font-bold uppercase text-brand-600">
-                              Combo ({sale.items.length} ítems)
-                            </span>
+                        <td className="max-w-[290px] px-4 py-3">
+                          {isLoteLibre ? (
+                            <div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 rounded-md bg-indigo-100 px-2 py-0.5 text-[10px] font-bold uppercase text-indigo-800">
+                                  <Boxes className="h-3 w-3" /> Lote Cliente
+                                </span>
+                                {loteBox && (
+                                  <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-600">
+                                    {loteBox.codigo}
+                                  </span>
+                                )}
+                                {sale.loteCantidadAprox && (
+                                  <span className="text-[10px] text-slate-500">
+                                    ~{sale.loteCantidadAprox} pzas
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-1 font-semibold text-slate-800">
+                                {sale.loteDescripcion || 'Lote surtido para cliente'}
+                              </p>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="flex flex-wrap gap-1">
+                                {sale.items.map((it) => (
+                                  <span
+                                    key={it.productId}
+                                    className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700"
+                                    title={`${it.nombre} — Asignado: ${formatBsCompact(it.precioAcordado)}`}
+                                  >
+                                    <span className="font-mono font-bold">{it.codigo}</span>
+                                    <span className="max-w-[130px] truncate">{it.nombre}</span>
+                                  </span>
+                                ))}
+                              </div>
+                              {sale.items.length > 1 && (
+                                <span className="mt-1 inline-block text-[10px] font-bold uppercase text-brand-600">
+                                  Combo ({sale.items.length} ítems)
+                                </span>
+                              )}
+                            </>
                           )}
                         </td>
 
@@ -212,8 +286,19 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                           {formatBs(sale.totalVenta)}
                         </td>
 
-                        <td className="whitespace-nowrap px-3 py-3 text-right font-bold text-emerald-700">
-                          {formatBs(sale.totalPagado)}
+                        <td className="whitespace-nowrap px-3 py-3 text-right">
+                          <div className="font-bold text-emerald-700">
+                            {formatBs(sale.totalPagado)}
+                          </div>
+                          <div className="mt-1 h-1.5 w-20 ml-auto overflow-hidden rounded-full bg-slate-200">
+                            <div
+                              className="h-full rounded-full bg-emerald-500"
+                              style={{ width: `${paidPct}%` }}
+                            />
+                          </div>
+                          <span className="text-[10px] text-slate-400">
+                            {paidPct}% ({sale.abonos.length} pago{sale.abonos.length === 1 ? '' : 's'})
+                          </span>
                         </td>
 
                         <td
@@ -243,12 +328,35 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                               className={`inline-flex w-fit items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold transition ${
                                 sale.entregado
                                   ? 'bg-sky-50 text-sky-700 hover:bg-sky-100'
-                                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                  : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100'
                               }`}
                             >
                               <Truck className="h-3 w-3" />
-                              {sale.entregado ? 'Entregado' : 'Reservado (sin entregar)'}
+                              {sale.entregado ? 'Entregado' : 'Reservado'}
                             </button>
+
+                            {!sale.entregado && sale.saldoPendiente > 0 && (
+                              <span
+                                className={`inline-flex w-fit items-center rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                  sale.totalPagado > 0
+                                    ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200'
+                                    : 'bg-slate-100 text-slate-500'
+                                }`}
+                              >
+                                {sale.totalPagado > 0
+                                  ? `Con seña: ${formatBsCompact(sale.totalPagado)}`
+                                  : 'Sin seña (Bs 0)'}
+                              </span>
+                            )}
+
+                            {dueBadge && (
+                              <span
+                                className={`inline-flex w-fit items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold ${dueBadge.className}`}
+                              >
+                                <Calendar className="h-3 w-3" />
+                                {dueBadge.label}
+                              </span>
+                            )}
                           </div>
                         </td>
 
@@ -258,7 +366,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                               <button
                                 type="button"
                                 onClick={() => setPaymentTargetSale(sale)}
-                                title="Registrar nuevo abono"
+                                title="Registrar siguiente pago / abono"
                                 className="inline-flex items-center gap-1 bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-emerald-700"
                               >
                                 <CreditCard className="h-3.5 w-3.5" />
@@ -270,10 +378,10 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                               onClick={() =>
                                 setExpandedSaleId(isExpanded ? null : sale.id)
                               }
-                              title="Ver historial de abonos"
+                              title="Ver historial completo de pagos y fechas"
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:bg-white"
                             >
-                              Abonos ({sale.abonos.length})
+                              Pagos ({sale.abonos.length})
                               {isExpanded ? (
                                 <ChevronUp className="h-3.5 w-3.5" />
                               ) : (
@@ -284,8 +392,8 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                               type="button"
                               onClick={() => setEditingSale(sale)}
                               className="inline-flex items-center gap-1 px-2 py-1.5 text-slate-600 transition hover:bg-white hover:text-brand-600"
-                              title="Editar venta"
-                              aria-label={`Editar venta ${sale.id}`}
+                              title="Editar venta o lote"
+                              aria-label={`Editar ${sale.id}`}
                             >
                               <Edit3 className="h-3.5 w-3.5" />
                             </button>
@@ -294,15 +402,15 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                               onClick={() => {
                                 if (
                                   window.confirm(
-                                    `¿Eliminar venta ${sale.id}? Sus productos volverán a estado "Disponible".`
+                                    `¿Eliminar ${sale.id}?${isLoteLibre ? '' : ' Sus productos volverán a estado "Disponible".'}`
                                   )
                                 ) {
                                   deleteSale(sale.id);
                                 }
                               }}
                               className="inline-flex items-center px-2 py-1.5 text-rose-500 transition hover:bg-rose-50 hover:text-rose-600"
-                              title="Eliminar venta"
-                              aria-label={`Eliminar venta ${sale.id}`}
+                              title="Eliminar registro"
+                              aria-label={`Eliminar ${sale.id}`}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -310,100 +418,142 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                         </td>
                       </tr>
 
-                      {/* Expanded Payment History + Prorated Combo Breakdown */}
+                      {/* Expanded Chronological Payment Schedule (#1, #2, #3, #4, #5...) */}
                       {isExpanded && (
                         <tr className="bg-slate-50/80">
                           <td colSpan={8} className="px-6 py-4">
-                            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                              {/* Historial de Abonos */}
-                              <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-                                <div className="mb-2 flex items-center justify-between">
+                            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                              <div className="rounded-xl border border-slate-200 bg-white p-3.5 lg:col-span-7">
+                                <div className="mb-2.5 flex items-center justify-between">
                                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                                    Historial de Abonos ({sale.abonos.length})
+                                    Historial Cronológico de Pagos ({sale.abonos.length})
                                   </h4>
                                   {sale.saldoPendiente > 0 && (
                                     <button
                                       type="button"
                                       onClick={() => setPaymentTargetSale(sale)}
-                                      className="text-xs font-bold text-emerald-700 hover:underline"
+                                      className="rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100"
                                     >
-                                      + Nuevo Abono
+                                      + Registrar Pago #{sale.abonos.length + 1}
                                     </button>
                                   )}
                                 </div>
 
-                                {sale.abonos.length === 0 ? (
+                                {abonosWithBalance.length === 0 ? (
                                   <p className="text-xs text-slate-400">
                                     Sin abonos registrados todavía.
                                   </p>
                                 ) : (
+                                  <div className="overflow-x-auto">
+                                    <table className="w-full text-left text-xs">
+                                      <thead>
+                                        <tr className="border-b border-slate-100 text-[10px] uppercase text-slate-400">
+                                          <th className="py-1.5 pr-2">#</th>
+                                          <th className="px-2 py-1.5">Fecha Pago</th>
+                                          <th className="px-2 py-1.5">Método</th>
+                                          <th className="px-2 py-1.5">Nota</th>
+                                          <th className="px-2 py-1.5 text-right">Monto</th>
+                                          <th className="px-2 py-1.5 text-right">Saldo Rest.</th>
+                                          <th className="py-1.5 pl-2" />
+                                        </tr>
+                                      </thead>
+                                      <tbody className="divide-y divide-slate-100">
+                                        {abonosWithBalance.map((ab) => (
+                                          <tr key={ab.id}>
+                                            <td className="py-2 pr-2 font-mono font-bold text-slate-400">
+                                              #{ab.numero}
+                                            </td>
+                                            <td className="whitespace-nowrap px-2 py-2 font-semibold text-slate-800">
+                                              {ab.fecha}
+                                            </td>
+                                            <td className="px-2 py-2">
+                                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                                                {ab.metodo}
+                                              </span>
+                                            </td>
+                                            <td className="px-2 py-2 text-slate-500">
+                                              {ab.nota || '—'}
+                                            </td>
+                                            <td className="whitespace-nowrap px-2 py-2 text-right font-bold text-emerald-700">
+                                              {formatBs(ab.montoBs)}
+                                            </td>
+                                            <td className="whitespace-nowrap px-2 py-2 text-right font-semibold text-amber-700">
+                                              {formatBs(ab.saldoDespues)}
+                                            </td>
+                                            <td className="py-2 pl-2 text-right">
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  deletePaymentFromSale(sale.id, ab.id)
+                                                }
+                                                className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                                title="Eliminar pago"
+                                              >
+                                                <Trash2 className="h-3.5 w-3.5" />
+                                              </button>
+                                            </td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Right detail card */}
+                              <div className="rounded-xl border border-slate-200 bg-white p-3.5 lg:col-span-5">
+                                <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-600">
+                                  {isLoteLibre ? 'Resumen del Lote Cliente' : 'Prorrateo por Ítem'}
+                                </h4>
+                                {isLoteLibre ? (
+                                  <div className="space-y-1.5 text-xs text-slate-700">
+                                    <p>
+                                      <strong>Descripción:</strong> {sale.loteDescripcion}
+                                    </p>
+                                    {loteBox && (
+                                      <p>
+                                        <strong>Caja origen:</strong> {loteBox.codigo} ({loteBox.nombre})
+                                      </p>
+                                    )}
+                                    {sale.loteCantidadAprox && (
+                                      <p>
+                                        <strong>Piezas referenciales:</strong> ~{sale.loteCantidadAprox}
+                                      </p>
+                                    )}
+                                    <p>
+                                      <strong>Fecha entrega/venta:</strong> {sale.fecha}
+                                    </p>
+                                    {sale.fechaProximoPago && sale.saldoPendiente > 0 && (
+                                      <p>
+                                        <strong>Próxima fecha de cobro:</strong>{' '}
+                                        <span className="font-bold text-amber-700">
+                                          {sale.fechaProximoPago}
+                                        </span>
+                                      </p>
+                                    )}
+                                  </div>
+                                ) : (
                                   <ul className="divide-y divide-slate-100">
-                                    {sale.abonos.map((ab) => (
+                                    {sale.items.map((it) => (
                                       <li
-                                        key={ab.id}
+                                        key={it.productId}
                                         className="flex items-center justify-between py-2 text-xs"
                                       >
-                                        <div>
-                                          <span className="font-semibold text-slate-800">
-                                            {ab.fecha}
+                                        <div className="min-w-0 pr-3">
+                                          <span className="font-mono font-bold text-slate-800">
+                                            {it.codigo}
                                           </span>{' '}
-                                          •{' '}
-                                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700">
-                                            {ab.metodo}
-                                          </span>
-                                          {ab.nota && (
-                                            <span className="ml-2 text-slate-500">{ab.nota}</span>
-                                          )}
+                                          <span className="text-slate-700">{it.nombre}</span>
                                         </div>
-                                        <div className="flex items-center gap-2">
-                                          <span className="font-bold text-emerald-700">
-                                            {formatBs(ab.montoBs)}
+                                        <div className="shrink-0 text-right">
+                                          <span className="font-bold text-slate-900">
+                                            {formatBsCompact(it.precioAcordado)}
                                           </span>
-                                          <button
-                                            type="button"
-                                            onClick={() => deletePaymentFromSale(sale.id, ab.id)}
-                                            className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                                            title="Eliminar abono"
-                                          >
-                                            <Trash2 className="h-3.5 w-3.5" />
-                                          </button>
                                         </div>
                                       </li>
                                     ))}
                                   </ul>
                                 )}
-                              </div>
-
-                              {/* Prorrateo de Ítems en el Combo */}
-                              <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-                                <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-600">
-                                  Prorrateo por Ítem en la Venta
-                                </h4>
-                                <ul className="divide-y divide-slate-100">
-                                  {sale.items.map((it) => (
-                                    <li
-                                      key={it.productId}
-                                      className="flex items-center justify-between py-2 text-xs"
-                                    >
-                                      <div className="min-w-0 pr-3">
-                                        <span className="font-mono font-bold text-slate-800">
-                                          {it.codigo}
-                                        </span>{' '}
-                                        <span className="text-slate-700">{it.nombre}</span>
-                                      </div>
-                                      <div className="shrink-0 text-right">
-                                        <span className="font-bold text-slate-900">
-                                          {formatBsCompact(it.precioAcordado)}
-                                        </span>
-                                        {Math.abs(it.precioAcordado - it.precioLista) > 0.01 && (
-                                          <span className="ml-1.5 text-[10px] text-slate-400 line-through">
-                                            {formatBsCompact(it.precioLista)}
-                                          </span>
-                                        )}
-                                      </div>
-                                    </li>
-                                  ))}
-                                </ul>
                                 {sale.notas && (
                                   <p className="mt-2 border-t border-slate-100 pt-2 text-[11px] text-slate-500">
                                     <strong>Nota:</strong> {sale.notas}

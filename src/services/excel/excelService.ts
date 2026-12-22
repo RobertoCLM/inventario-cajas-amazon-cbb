@@ -770,13 +770,16 @@ export function buildInventoryExcelBlob(params: {
   // 3. Ventas_y_Abonos Sheet
   const salesHeaders = [
     'ID Venta',
+    'Tipo',
     'Fecha',
+    'Próx. Fecha Pago',
     'Cliente',
     'Teléfono',
-    'Ítems Incluidos',
+    'Ítems / Lote Incluido',
     'Total Venta (Bs)',
     'Total Pagado (Bs)',
     'Saldo Pendiente (Bs)',
+    'Cant. Pagos',
     'Entregado',
     'Estado de Pago',
     'Notas',
@@ -784,31 +787,47 @@ export function buildInventoryExcelBlob(params: {
   const filteredSales =
     selectedBoxId === 'ALL'
       ? sales
-      : sales.filter((s) => s.items.some((i) => i.boxId === selectedBoxId));
+      : sales.filter(
+          (s) =>
+            s.items.some((i) => i.boxId === selectedBoxId) ||
+            (s.items.length === 0 && s.boxId === selectedBoxId)
+        );
 
-  const salesRows = filteredSales.map((s) => [
-    s.id,
-    s.fecha,
-    s.cliente,
-    s.telefono,
-    s.items.map((i) => `${i.codigo} (${i.nombre})`).join(' | '),
-    s.totalVenta,
-    s.totalPagado,
-    s.saldoPendiente,
-    s.entregado ? 'Sí' : 'No',
-    s.estadoPago,
-    s.notas,
-  ]);
+  const salesRows = filteredSales.map((s) => {
+    const isLote = s.tipoVenta === 'lote_libre' || s.items.length === 0;
+    const desc = isLote
+      ? `[LOTE] ${s.loteDescripcion || 'Lote para cliente'}${s.loteCantidadAprox ? ` (~${s.loteCantidadAprox} pzas)` : ''}`
+      : s.items.map((i) => `${i.codigo} (${i.nombre})`).join(' | ');
+    return [
+      s.id,
+      isLote ? 'Lote Cliente' : s.items.length > 1 ? 'Combo' : 'Individual',
+      s.fecha,
+      s.fechaProximoPago || '',
+      s.cliente,
+      s.telefono,
+      desc,
+      s.totalVenta,
+      s.totalPagado,
+      s.saldoPendiente,
+      s.abonos.length,
+      s.entregado ? 'Sí' : 'No',
+      s.estadoPago,
+      s.notas,
+    ];
+  });
   const wsSales = XLSX.utils.aoa_to_sheet([salesHeaders, ...salesRows]);
   wsSales['!cols'] = [
     { wch: 12 },
+    { wch: 14 },
     { wch: 12 },
+    { wch: 16 },
     { wch: 24 },
     { wch: 16 },
     { wch: 48 },
     { wch: 16 },
     { wch: 16 },
     { wch: 18 },
+    { wch: 11 },
     { wch: 10 },
     { wch: 16 },
     { wch: 28 },

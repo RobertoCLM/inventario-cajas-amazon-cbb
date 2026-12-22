@@ -113,6 +113,10 @@ export function enforceProductBusinessRules(
     precioFace: Math.max(0, Number(product.precioFace) || Number(product.precioMayor) || 0),
     precioFinal: Math.max(0, Number(product.precioFinal) || 0),
     precioVendidoReal: Math.max(0, Number(product.precioVendidoReal) || 0),
+    montoSena:
+      product.estado === 'Reservado'
+        ? Math.max(0, Number(product.montoSena) || 0)
+        : 0,
   };
 
   // If linked to an active sale, status is automatically driven by the sale state.
@@ -304,6 +308,11 @@ export function computeProductMetrics(
     // Standalone partial item without linked sale record
     cobradoRealItem = round2(product.precioVendidoReal);
     porCobrarItem = round2(Math.max(0, totalFinal - product.precioVendidoReal));
+  } else if (product.estado === 'Reservado') {
+    // Standalone reserved item: track deposit (seña) if left
+    const sena = round2(Math.max(0, product.montoSena ?? 0));
+    cobradoRealItem = sena;
+    porCobrarItem = sena > 0 ? round2(Math.max(0, totalFinal - sena)) : 0;
   } else if (product.estado === 'Uso Personal / Regalo') {
     cobradoRealItem = 0;
     porCobrarItem = 0;
@@ -406,6 +415,17 @@ export function computeBoxSummary(
     ingresoCobradoReal += metrics.cobradoRealItem;
     porCobrarCalle += metrics.porCobrarItem;
     conteoPorEstado[p.estado] = (conteoPorEstado[p.estado] ?? 0) + 1;
+  }
+
+  // Include standalone Client Lotes (tipoVenta === 'lote_libre' without specific SKU items)
+  for (const s of salesMap.values()) {
+    if (s.items.length > 0) continue; // Already accounted via linked products above
+    const matchesBox =
+      selectedBoxId === 'ALL' ||
+      (s.boxId ? targetBoxIds.has(s.boxId) : false);
+    if (!matchesBox) continue;
+    ingresoCobradoReal += s.totalPagado;
+    porCobrarCalle += s.saldoPendiente;
   }
 
   proyeccionVentaRapida = round2(proyeccionVentaRapida);

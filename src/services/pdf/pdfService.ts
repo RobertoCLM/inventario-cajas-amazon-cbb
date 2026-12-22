@@ -103,7 +103,11 @@ export async function generateInventoryPdfBlob(params: {
   const targetSales =
     selectedBoxId === 'ALL'
       ? sales
-      : sales.filter((s) => s.items.some((i) => i.boxId === selectedBoxId));
+      : sales.filter(
+          (s) =>
+            s.items.some((i) => i.boxId === selectedBoxId) ||
+            (s.items.length === 0 && s.boxId === selectedBoxId)
+        );
 
   // Pre-convert photos to JPEG for jsPDF
   const jpegPhotos = new Map<string, string>();
@@ -317,9 +321,13 @@ export async function generateInventoryPdfBlob(params: {
             ? 'Vendido'
             : p.estado === 'Entregado (Pago Parcial)'
               ? 'Pago Parcial'
-              : p.estado === 'Uso Personal / Regalo'
-                ? 'Uso Pers.'
-                : p.estado;
+              : p.estado === 'Reservado'
+                ? m.cobradoRealItem > 0
+                  ? `Reserv.\n(Seña ${formatBsCompact(m.cobradoRealItem)})`
+                  : 'Reserv.\n(Sin seña)'
+                : p.estado === 'Uso Personal / Regalo'
+                  ? 'Uso Pers.'
+                  : p.estado;
 
         return [
           p.codigo,
@@ -468,16 +476,26 @@ export async function generateInventoryPdfBlob(params: {
       body:
         targetSales.length === 0
           ? [['—', '—', 'Sin ventas registradas en Ventas_y_Abonos', '—', 'Bs 0', 'Bs 0', 'Bs 0', '—']]
-          : targetSales.map((s) => [
-              s.id,
-              s.fecha,
-              s.telefono ? `${s.cliente}\n${s.telefono}` : s.cliente,
-              s.items.map((i) => `${i.codigo} ${i.nombre}`).join('; '),
-              formatBs(s.totalVenta),
-              formatBs(s.totalPagado),
-              formatBs(s.saldoPendiente),
-              `${s.estadoPago}${s.entregado ? ' (Entreg.)' : ' (Reserv.)'}`,
-            ]),
+          : targetSales.map((s) => {
+              const isLote = s.tipoVenta === 'lote_libre' || s.items.length === 0;
+              const desc = isLote
+                ? `[LOTE] ${s.loteDescripcion || 'Lote cliente'}${s.loteCantidadAprox ? ` (~${s.loteCantidadAprox} pzas)` : ''}`
+                : s.items.map((i) => `${i.codigo} ${i.nombre}`).join('; ');
+              const dateCol =
+                s.fechaProximoPago && s.saldoPendiente > 0
+                  ? `${s.fecha}\nPróx: ${s.fechaProximoPago}`
+                  : s.fecha;
+              return [
+                s.id,
+                dateCol,
+                s.telefono ? `${s.cliente}\n${s.telefono}` : s.cliente,
+                desc,
+                formatBs(s.totalVenta),
+                formatBs(s.totalPagado),
+                formatBs(s.saldoPendiente),
+                `${s.estadoPago} (${s.abonos.length}p)`,
+              ];
+            }),
       foot:
         targetSales.length > 0
           ? [

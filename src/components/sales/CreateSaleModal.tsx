@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Package, Search, ShoppingBag, X } from 'lucide-react';
+import { Boxes, Calendar, Check, Package, Search, ShoppingBag, X } from 'lucide-react';
 import { useInventory } from '../../context/InventoryContext';
-import { PaymentMethod } from '../../types/inventory';
+import { PaymentMethod, SaleType } from '../../types/inventory';
 import { formatBs, formatBsCompact, round2 } from '../../utils/businessRules';
 
 interface CreateSaleModalProps {
@@ -15,55 +15,84 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
   initialProductIds = [],
   onClose,
 }) => {
-  const { state, createSale } = useInventory();
+  const { state, selectedBoxId, createSale } = useInventory();
 
+  const [saleMode, setSaleMode] = useState<SaleType>('articulos');
+  const [includePartialUnlinked, setIncludePartialUnlinked] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [search, setSearch] = useState('');
+
+  // Lote para cliente (sin SKU específico)
+  const [loteBoxId, setLoteBoxId] = useState<string>('');
+  const [loteDescripcion, setLoteDescripcion] = useState('');
+  const [loteCantidadAprox, setLoteCantidadAprox] = useState<number>(5);
+
   const [cliente, setCliente] = useState('');
   const [telefono, setTelefono] = useState('');
   const [fecha, setFecha] = useState(() => new Date().toISOString().slice(0, 10));
+  const [fechaProximoPago, setFechaProximoPago] = useState('');
   const [totalVenta, setTotalVenta] = useState<number>(0);
   const [customTotalTouched, setCustomTotalTouched] = useState(false);
   const [entregado, setEntregado] = useState(true);
   const [abonoMonto, setAbonoMonto] = useState<number>(0);
+  const [abonoFecha, setAbonoFecha] = useState(() => new Date().toISOString().slice(0, 10));
   const [abonoMetodo, setAbonoMetodo] = useState<PaymentMethod>('QR');
-  const [abonoNota, setAbonoNota] = useState('Pago inicial');
+  const [abonoNota, setAbonoNota] = useState('Pago #1 (Inicial)');
   const [notas, setNotas] = useState('');
 
-  const availableProducts = useMemo(
-    () => state.products.filter((p) => p.estado === 'Disponible' && !p.ventaId),
-    [state.products]
+  const eligibleProducts = useMemo(
+    () =>
+      state.products.filter((p) => {
+        if (p.ventaId) return false;
+        if (p.estado === 'Disponible') return true;
+        if (
+          includePartialUnlinked &&
+          (p.estado === 'Entregado (Pago Parcial)' || p.estado === 'Reservado')
+        ) {
+          return true;
+        }
+        return false;
+      }),
+    [includePartialUnlinked, state.products]
   );
 
   const boxMap = useMemo(() => new Map(state.boxes.map((b) => [b.id, b])), [state.boxes]);
 
   useEffect(() => {
     if (!open) return;
+    const today = new Date().toISOString().slice(0, 10);
     const validPreselected = initialProductIds.filter((id) =>
-      availableProducts.some((p) => p.id === id)
+      state.products.some((p) => p.id === id && !p.ventaId)
     );
+    setSaleMode(validPreselected.length > 0 ? 'articulos' : 'articulos');
+    setIncludePartialUnlinked(false);
     setSelectedIds(validPreselected);
     setSearch('');
+    setLoteBoxId(selectedBoxId !== 'ALL' ? selectedBoxId : state.boxes[0]?.id ?? '');
+    setLoteDescripcion('');
+    setLoteCantidadAprox(5);
     setCliente('');
     setTelefono('');
-    setFecha(new Date().toISOString().slice(0, 10));
+    setFecha(today);
+    setFechaProximoPago('');
     setCustomTotalTouched(false);
     setEntregado(true);
+    setAbonoFecha(today);
     setAbonoMetodo('QR');
-    setAbonoNota('Pago inicial');
+    setAbonoNota('Pago #1 (Inicial)');
     setNotas('');
 
     const sum = validPreselected.reduce((acc, id) => {
-      const p = availableProducts.find((x) => x.id === id);
+      const p = state.products.find((x) => x.id === id);
       return acc + (p ? p.precioFinal * Math.max(1, p.cantidad) : 0);
     }, 0);
     setTotalVenta(round2(sum));
     setAbonoMonto(round2(sum));
-  }, [availableProducts, initialProductIds, open]);
+  }, [initialProductIds, open, selectedBoxId, state.boxes, state.products]);
 
   const selectedProducts = useMemo(
-    () => availableProducts.filter((p) => selectedIds.includes(p.id)),
-    [availableProducts, selectedIds]
+    () => eligibleProducts.filter((p) => selectedIds.includes(p.id)),
+    [eligibleProducts, selectedIds]
   );
 
   const sumLista = useMemo(
@@ -75,19 +104,19 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
   );
 
   useEffect(() => {
-    if (!customTotalTouched) {
+    if (saleMode === 'articulos' && !customTotalTouched) {
       setTotalVenta(sumLista);
       setAbonoMonto(sumLista);
     }
-  }, [customTotalTouched, sumLista]);
+  }, [customTotalTouched, saleMode, sumLista]);
 
   const filteredAvailable = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return availableProducts;
-    return availableProducts.filter((p) =>
+    if (!q) return eligibleProducts;
+    return eligibleProducts.filter((p) =>
       `${p.codigo} ${p.nombre} ${p.categoria}`.toLowerCase().includes(q)
     );
-  }, [availableProducts, search]);
+  }, [eligibleProducts, search]);
 
   if (!open) return null;
 
@@ -106,22 +135,35 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
         ? 'Entregado (Pago Parcial)'
         : 'Reservado';
 
+  const canSubmit =
+    saleMode === 'lote_libre'
+      ? totalVenta > 0 && loteDescripcion.trim().length > 0
+      : selectedProducts.length > 0;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (selectedProducts.length === 0) return;
+    if (!canSubmit) return;
 
     createSale({
+      tipoVenta: saleMode,
+      boxId: saleMode === 'lote_libre' ? loteBoxId || null : selectedProducts[0]?.boxId ?? null,
+      loteDescripcion: saleMode === 'lote_libre' ? loteDescripcion.trim() : undefined,
+      loteCantidadAprox: saleMode === 'lote_libre' ? loteCantidadAprox : undefined,
       fecha,
+      fechaProximoPago: saldoPreview > 0 ? fechaProximoPago : undefined,
       cliente: cliente.trim() || 'Cliente Cochabamba',
       telefono,
-      items: selectedProducts.map((p) => ({
-        productId: p.id,
-        boxId: p.boxId,
-        codigo: p.codigo,
-        nombre: p.nombre,
-        cantidad: Math.max(1, p.cantidad),
-        precioLista: round2(p.precioFinal * Math.max(1, p.cantidad)),
-      })),
+      items:
+        saleMode === 'lote_libre'
+          ? []
+          : selectedProducts.map((p) => ({
+              productId: p.id,
+              boxId: p.boxId,
+              codigo: p.codigo,
+              nombre: p.nombre,
+              cantidad: Math.max(1, p.cantidad),
+              precioLista: round2(p.precioFinal * Math.max(1, p.cantidad)),
+            })),
       totalVenta: round2(totalVenta),
       entregado,
       abonoInicial:
@@ -130,6 +172,7 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
               montoBs: round2(abonoMonto),
               metodo: abonoMetodo,
               nota: abonoNota,
+              fecha: abonoFecha || fecha,
             }
           : undefined,
       notas,
@@ -141,107 +184,216 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
       <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+        {/* Header + Minimalist Mode Switcher */}
+        <div className="flex flex-col gap-3 border-b border-slate-200 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             <div className="rounded-xl bg-brand-100 p-2 text-brand-700">
-              <ShoppingBag className="h-5 w-5" />
+              {saleMode === 'lote_libre' ? (
+                <Boxes className="h-5 w-5" />
+              ) : (
+                <ShoppingBag className="h-5 w-5" />
+              )}
             </div>
             <div>
-              <h2 className="text-lg font-bold text-slate-900">
-                Registrar Venta / Combo y Abono
+              <h2 className="text-base font-bold text-slate-900">
+                Registrar Venta / Combo o Lote para Cliente
               </h2>
               <p className="text-xs text-slate-500">
-                Selecciona uno o varios productos disponibles, ajusta el precio combo y registra un abono total o parcial.
+                Soporta múltiples pagos parciales (5, 10 o más cuotas) con control de fechas de cobro.
               </p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-          >
-            <X className="h-5 w-5" />
-          </button>
+
+          <div className="flex items-center gap-2">
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5">
+              <button
+                type="button"
+                onClick={() => setSaleMode('articulos')}
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                  saleMode === 'articulos'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Artículos / Combo
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSaleMode('lote_libre');
+                  setCustomTotalTouched(true);
+                  if (totalVenta === 0) {
+                    setTotalVenta(500);
+                    setAbonoMonto(100);
+                  }
+                }}
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                  saleMode === 'lote_libre'
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Lote para Cliente
+              </button>
+            </div>
+
+            <button
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
         <form onSubmit={handleSubmit} className="grid flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-12">
-          {/* Left: Product Selector */}
-          <div className="flex flex-col border-b border-slate-200 p-5 lg:col-span-6 lg:border-b-0 lg:border-r">
-            <div className="mb-3 flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                1. Ítems Disponibles ({availableProducts.length})
-              </span>
-              <span className="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-bold text-brand-700">
-                {selectedIds.length} seleccionados
-              </span>
-            </div>
-
-            <div className="relative mb-3">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Buscar ítem disponible..."
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-xs focus:border-brand-500 focus:bg-white focus:outline-none"
-              />
-            </div>
-
-            <div className="max-h-80 flex-1 space-y-1.5 overflow-y-auto pr-1">
-              {filteredAvailable.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
-                  <Package className="mx-auto mb-2 h-6 w-6 text-slate-300" />
-                  No hay ítems disponibles que coincidan.
+          {/* Left Column: Either SKU selector OR Client Lote builder */}
+          <div className="flex flex-col border-b border-slate-200 p-5 lg:col-span-5 lg:border-b-0 lg:border-r">
+            {saleMode === 'lote_libre' ? (
+              <div className="space-y-4">
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3.5 text-xs text-indigo-950">
+                  <p className="font-bold">Modo Lote para Cliente (sin ítem específico)</p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-indigo-900/80">
+                    Ideal cuando un cliente o revendedor te compra un lote/paquete general y va pagando en varias cuotas (3, 5 o más pagos) con fechas de cobro. Sus abonos y saldos se suman automáticamente a la caja seleccionada.
+                  </p>
                 </div>
-              ) : (
-                filteredAvailable.map((p) => {
-                  const checked = selectedIds.includes(p.id);
-                  const box = boxMap.get(p.boxId);
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => toggleProduct(p.id)}
-                      className={`flex w-full items-center justify-between gap-2 rounded-xl border p-2.5 text-left transition ${
-                        checked
-                          ? 'border-brand-500 bg-brand-50/70 ring-1 ring-brand-500/30'
-                          : 'border-slate-200 bg-white hover:bg-slate-50'
-                      }`}
-                    >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <div
-                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Caja / Lote de Origen
+                  </label>
+                  <select
+                    value={loteBoxId}
+                    onChange={(e) => setLoteBoxId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-800"
+                  >
+                    {state.boxes.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.codigo} — {b.nombre}
+                      </option>
+                    ))}
+                    <option value="">General (Sin asignar a caja específica)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Descripción del Lote Vendido *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={loteDescripcion}
+                    onChange={(e) => setLoteDescripcion(e.target.value)}
+                    placeholder="Ej. Lote 10 artículos surtidos / Media Caja 02"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Cantidad aprox. de piezas (referencial)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    step="1"
+                    value={loteCantidadAprox}
+                    onChange={(e) => setLoteCantidadAprox(Number(e.target.value))}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    1. Ítems ({eligibleProducts.length})
+                  </span>
+                  <span className="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-bold text-brand-700">
+                    {selectedIds.length} seleccionados
+                  </span>
+                </div>
+
+                <div className="relative mb-2">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Buscar ítem..."
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-xs focus:border-brand-500 focus:bg-white focus:outline-none"
+                  />
+                </div>
+
+                <label className="mb-2.5 flex cursor-pointer items-center gap-2 text-[11px] text-slate-600">
+                  <input
+                    type="checkbox"
+                    checked={includePartialUnlinked}
+                    onChange={(e) => setIncludePartialUnlinked(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-brand-600"
+                  />
+                  Incluir ítems marcados "Pago Parcial / Reservado" sin venta vinculada
+                </label>
+
+                <div className="max-h-72 flex-1 space-y-1.5 overflow-y-auto pr-1">
+                  {filteredAvailable.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
+                      <Package className="mx-auto mb-2 h-6 w-6 text-slate-300" />
+                      No hay ítems disponibles que coincidan.
+                    </div>
+                  ) : (
+                    filteredAvailable.map((p) => {
+                      const checked = selectedIds.includes(p.id);
+                      const box = boxMap.get(p.boxId);
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => toggleProduct(p.id)}
+                          className={`flex w-full items-center justify-between gap-2 rounded-xl border p-2.5 text-left transition ${
                             checked
-                              ? 'border-brand-600 bg-brand-600 text-white'
-                              : 'border-slate-300 bg-white'
+                              ? 'border-brand-500 bg-brand-50/70 ring-1 ring-brand-500/30'
+                              : 'border-slate-200 bg-white hover:bg-slate-50'
                           }`}
                         >
-                          {checked && <Check className="h-3.5 w-3.5" />}
-                        </div>
-                        <div className="min-w-0">
-                          <p className="truncate text-xs font-semibold text-slate-900">
-                            {p.nombre}
-                          </p>
-                          <p className="text-[11px] text-slate-500">
-                            <span className="font-mono font-semibold">{p.codigo}</span> •{' '}
-                            {box?.codigo} • Cant: {p.cantidad}
-                          </p>
-                        </div>
-                      </div>
-                      <span className="shrink-0 text-xs font-bold text-slate-800">
-                        {formatBsCompact(p.precioFinal * Math.max(1, p.cantidad))}
-                      </span>
-                    </button>
-                  );
-                })
-              )}
-            </div>
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <div
+                              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                                checked
+                                  ? 'border-brand-600 bg-brand-600 text-white'
+                                  : 'border-slate-300 bg-white'
+                              }`}
+                            >
+                              {checked && <Check className="h-3.5 w-3.5" />}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-semibold text-slate-900">
+                                {p.nombre}
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                <span className="font-mono font-semibold">{p.codigo}</span> •{' '}
+                                {box?.codigo}
+                              </p>
+                            </div>
+                          </div>
+                          <span className="shrink-0 text-xs font-bold text-slate-800">
+                            {formatBsCompact(p.precioFinal * Math.max(1, p.cantidad))}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </>
+            )}
           </div>
 
-          {/* Right: Sale & Payment Details */}
-          <div className="flex flex-col justify-between space-y-4 p-5 lg:col-span-6">
-            <div className="space-y-4">
+          {/* Right Column: Client, Dates, Total & Payment #1 */}
+          <div className="flex flex-col justify-between space-y-4 p-5 lg:col-span-7">
+            <div className="space-y-3.5">
               <span className="block text-xs font-bold uppercase tracking-wider text-slate-500">
-                2. Cliente, Precio Combo y Abono
+                2. Cliente, Fechas de Control y Pago #1
               </span>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -254,7 +406,7 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                     required
                     value={cliente}
                     onChange={(e) => setCliente(e.target.value)}
-                    placeholder="Ej. Carlos Mendoza"
+                    placeholder="Ej. María López (Revendedora)"
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none"
                   />
                 </div>
@@ -272,24 +424,41 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Fecha</label>
-                  <input
-                    type="date"
-                    value={fecha}
-                    onChange={(e) => setFecha(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                  />
-                </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Total Venta Acordado (Bs)
+                    Fecha Venta / Entrega
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={fecha}
+                    onChange={(e) => setFecha(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-amber-800">
+                    <Calendar className="h-3 w-3" /> Próx. Fecha Pago
+                  </label>
+                  <input
+                    type="date"
+                    value={fechaProximoPago}
+                    onChange={(e) => setFechaProximoPago(e.target.value)}
+                    className="w-full rounded-xl border border-amber-200 bg-amber-50/40 px-3 py-2 text-xs font-semibold text-amber-950"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Total Acordado (Bs) *
                   </label>
                   <input
                     type="number"
                     min={0}
                     step="any"
+                    required
                     value={totalVenta}
                     onChange={(e) => {
                       setCustomTotalTouched(true);
@@ -297,40 +466,63 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                     }}
                     className="w-full rounded-xl border border-brand-300 bg-brand-50/40 px-3 py-2 text-sm font-bold text-brand-900"
                   />
-                  {sumLista > 0 && Math.abs(totalVenta - sumLista) > 0.01 && (
-                    <p className="mt-0.5 text-[11px] text-slate-500">
-                      Lista: {formatBsCompact(sumLista)} (Descuento combo:{' '}
-                      <strong>{formatBsCompact(sumLista - totalVenta)}</strong>)
-                    </p>
-                  )}
                 </div>
               </div>
 
-              {/* Delivery toggle */}
               <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
                 <div>
                   <p className="text-xs font-bold text-slate-800">
-                    ¿Productos ya entregados al cliente?
+                    ¿Ya entregado al cliente?
                   </p>
                   <p className="text-[11px] text-slate-500">
-                    Si queda saldo y está entregado → "Entregado (Pago Parcial)"; si no → "Reservado".
+                    Si desmarcas esta casilla queda como <strong>Reservado</strong> y el monto abajo se registra como <strong>Seña / Adelanto de Reserva</strong>.
                   </p>
                 </div>
                 <input
                   type="checkbox"
                   checked={entregado}
-                  onChange={(e) => setEntregado(e.target.checked)}
+                  onChange={(e) => {
+                    const nextEntregado = e.target.checked;
+                    setEntregado(nextEntregado);
+                    setAbonoNota(nextEntregado ? 'Pago #1 (Inicial)' : 'Seña de reserva');
+                  }}
                   className="h-4 w-4 rounded border-slate-300 text-brand-600"
                 />
               </label>
 
-              {/* Initial Payment (Abono) */}
-              <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-emerald-900">
-                    Abono Inicial (puede ser 0, parcial o 100%)
+              {/* Initial Payment or Reservation Deposit (Seña) */}
+              <div
+                className={`space-y-2.5 rounded-xl border p-3.5 ${
+                  entregado
+                    ? 'border-emerald-200 bg-emerald-50/40'
+                    : 'border-amber-200 bg-amber-50/50'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span
+                    className={`text-xs font-bold ${
+                      entregado ? 'text-emerald-900' : 'text-amber-950'
+                    }`}
+                  >
+                    {entregado
+                      ? 'Pago #1 / Abono Inicial (luego puedes sumar 5 o más pagos)'
+                      : 'Seña / Adelanto de Reserva (Bs 0 si reservó sin seña)'}
                   </span>
-                  <div className="flex gap-1.5">
+                  <div className="flex gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setAbonoMonto(0)}
+                      className="rounded-md bg-white px-2 py-0.5 text-[10px] font-bold text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"
+                    >
+                      Sin seña
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAbonoMonto(round2(totalVenta / 5))}
+                      className="rounded-md bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50"
+                    >
+                      20%
+                    </button>
                     <button
                       type="button"
                       onClick={() => setAbonoMonto(round2(totalVenta / 2))}
@@ -348,10 +540,10 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <div>
                     <label className="mb-1 block text-[11px] font-semibold text-slate-700">
-                      Monto Abonado (Bs)
+                      {entregado ? 'Monto Abonado (Bs)' : 'Monto de Seña (Bs)'}
                     </label>
                     <input
                       type="number"
@@ -364,12 +556,23 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                   </div>
                   <div>
                     <label className="mb-1 block text-[11px] font-semibold text-slate-700">
-                      Método de Pago
+                      Fecha del Pago #1
+                    </label>
+                    <input
+                      type="date"
+                      value={abonoFecha}
+                      onChange={(e) => setAbonoFecha(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                      Método
                     </label>
                     <select
                       value={abonoMetodo}
                       onChange={(e) => setAbonoMetodo(e.target.value as PaymentMethod)}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold"
                     >
                       <option value="QR">QR</option>
                       <option value="Efectivo">Efectivo</option>
@@ -385,15 +588,14 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                   type="text"
                   value={notas}
                   onChange={(e) => setNotas(e.target.value)}
-                  placeholder="Ej. Combo entregado en Plaza Colón, saldo el viernes"
+                  placeholder="Ej. Paga en 5 cuotas semanales cada viernes"
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
                 />
               </div>
             </div>
 
-            {/* Summary & Submit */}
-            <div className="space-y-3 border-t border-slate-200 pt-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900 px-4 py-3 text-xs text-white">
+            <div className="space-y-3 border-t border-slate-200 pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs text-white">
                 <div>
                   <span className="text-slate-400">Saldo Pendiente:</span>{' '}
                   <strong className={saldoPreview > 0 ? 'text-amber-300' : 'text-emerald-300'}>
@@ -401,7 +603,7 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                   </strong>
                 </div>
                 <div>
-                  <span className="text-slate-400">Estado automático:</span>{' '}
+                  <span className="text-slate-400">Estado:</span>{' '}
                   <strong className="text-sky-300">{resultingStatus}</strong>
                 </div>
               </div>
@@ -416,10 +618,16 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={selectedProducts.length === 0}
-                  className="rounded-xl bg-brand-600 px-5 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  disabled={!canSubmit}
+                  className={`rounded-xl px-5 py-2 text-sm font-bold text-white shadow-sm transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                    saleMode === 'lote_libre'
+                      ? 'bg-indigo-600 hover:bg-indigo-700'
+                      : 'bg-brand-600 hover:bg-brand-700'
+                  }`}
                 >
-                  Registrar Venta ({selectedProducts.length})
+                  {saleMode === 'lote_libre'
+                    ? 'Registrar Lote para Cliente'
+                    : `Registrar Venta (${selectedProducts.length})`}
                 </button>
               </div>
             </div>

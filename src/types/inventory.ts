@@ -42,6 +42,7 @@ export interface Product {
   precioFinal: number; // Precio Final (Bs) — unitario
   estado: ProductStatus;
   precioVendidoReal: number; // Precio Vendido Real (Bs) — monto total vendido del ítem
+  montoSena?: number; // Monto de seña / adelanto si está en estado "Reservado" sin venta vinculada
   ventaId?: string | null; // FK to Sale (Ventas_y_Abonos)
   notas?: string;
 }
@@ -64,16 +65,23 @@ export interface PaymentRecord {
   nota: string;
 }
 
+export type SaleType = 'articulos' | 'lote_libre';
+
 export interface Sale {
-  id: string; // e.g., VTA-0001
-  fecha: string; // YYYY-MM-DD
+  id: string; // e.g., VTA-0001 o LOT-0001
+  tipoVenta?: SaleType; // 'articulos' (ítems específicos) | 'lote_libre' (lote para cliente sin SKU específico)
+  boxId?: string | null; // Caja asociada cuando es lote_libre (para KPIs de recuperación)
+  loteDescripcion?: string; // Ej. "Lote 12 artículos surtidos — Revendedor"
+  loteCantidadAprox?: number; // Cantidad referencial de piezas en el lote
+  fecha: string; // YYYY-MM-DD (Fecha de venta / entrega)
+  fechaProximoPago?: string; // YYYY-MM-DD (Próxima fecha de cobro acordada)
   cliente: string;
   telefono: string;
   items: SaleItem[];
   totalVenta: number; // Puede diferir de la suma de precios lista por descuento combo
-  totalPagado: number; // Calculado desde abonos
+  totalPagado: number; // Calculado desde abonos (soporta 5, 10 o ilimitados pagos)
   saldoPendiente: number; // max(0, totalVenta - totalPagado)
-  entregado: boolean; // Si los productos ya fueron entregados al cliente
+  entregado: boolean; // Si los productos/lote ya fueron entregados al cliente
   estadoPago: SalePaymentStatus;
   abonos: PaymentRecord[];
   notas: string;

@@ -40,6 +40,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const [precioFinal, setPrecioFinal] = useState(0);
   const [estado, setEstado] = useState<ProductStatus>('Disponible');
   const [precioVendidoReal, setPrecioVendidoReal] = useState(0);
+  const [montoSena, setMontoSena] = useState(0);
   const [fotoKey, setFotoKey] = useState<string | undefined>(undefined);
   const [fotoNombre, setFotoNombre] = useState<string | undefined>(undefined);
   const [uploadNote, setUploadNote] = useState('');
@@ -60,6 +61,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       setPrecioFinal(editingProduct.precioFinal);
       setEstado(editingProduct.estado);
       setPrecioVendidoReal(editingProduct.precioVendidoReal);
+      setMontoSena(editingProduct.montoSena ?? 0);
       setFotoKey(editingProduct.fotoKey);
       setFotoNombre(editingProduct.fotoNombre);
       setUploadNote('');
@@ -84,6 +86,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       setPrecioFinal(0);
       setEstado('Disponible');
       setPrecioVendidoReal(0);
+      setMontoSena(0);
       setFotoKey(undefined);
       setFotoNombre(undefined);
       setUploadNote('');
@@ -134,6 +137,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       precioFinal: round2(precioFinal),
       estado,
       precioVendidoReal: round2(precioVendidoReal),
+      montoSena: estado === 'Reservado' ? round2(montoSena) : 0,
       ventaId: editingProduct?.ventaId ?? null,
     };
 
@@ -384,27 +388,50 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Precio Vendido Real (Bs)
+                {estado === 'Reservado' && !isLinkedToSale
+                  ? 'Monto de Seña / Reserva (Bs)'
+                  : 'Precio Vendido Real (Bs)'}
               </label>
-              <input
-                type="number"
-                min={0}
-                step="any"
-                disabled={isLinkedToSale}
-                value={precioVendidoReal}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  setPrecioVendidoReal(val);
-                  if (val > 0 && estado === 'Disponible') {
-                    setEstado('Vendido (100% pagado)');
-                  }
-                }}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-emerald-700 disabled:opacity-60"
-              />
-              {precioVendidoReal > 0 && estado === 'Disponible' && (
-                <p className="mt-1 text-[11px] font-semibold text-amber-700">
-                  Se cambiará automáticamente a "Vendido (100% pagado)" al guardar.
-                </p>
+              {estado === 'Reservado' && !isLinkedToSale ? (
+                <>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={montoSena}
+                    onChange={(e) => setMontoSena(Number(e.target.value))}
+                    placeholder="0 si reservó sin seña"
+                    className="w-full rounded-xl border border-amber-300 bg-amber-50/40 px-3 py-2 text-sm font-bold text-amber-900"
+                  />
+                  <p className="mt-1 text-[11px] text-amber-800">
+                    {montoSena > 0
+                      ? `Seña recibida: ${formatBs(montoSena)} • Saldo al entregar: ${formatBs(Math.max(0, cantidad * precioFinal - montoSena))}`
+                      : 'Deja en 0 si reservó sin dejar adelanto / seña.'}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    disabled={isLinkedToSale}
+                    value={precioVendidoReal}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setPrecioVendidoReal(val);
+                      if (val > 0 && estado === 'Disponible') {
+                        setEstado('Vendido (100% pagado)');
+                      }
+                    }}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-emerald-700 disabled:opacity-60"
+                  />
+                  {precioVendidoReal > 0 && estado === 'Disponible' && (
+                    <p className="mt-1 text-[11px] font-semibold text-amber-700">
+                      Se cambiará automáticamente a "Vendido (100% pagado)" al guardar.
+                    </p>
+                  )}
+                </>
               )}
             </div>
           </div>

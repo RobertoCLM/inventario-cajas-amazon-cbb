@@ -6,7 +6,6 @@ import {
   Coins,
   Package,
   PiggyBank,
-  ShieldCheck,
   TrendingUp,
   Wallet,
 } from 'lucide-react';
@@ -128,10 +127,6 @@ export const DashboardView: React.FC = () => {
     });
   }, [state.boxes, state.products, state.sales]);
 
-  const recentAuditCorrections = state.auditLogs.filter(
-    (a) => a.tipo === 'correccion_formula' || a.tipo === 'correccion_estado'
-  );
-
   const recoveryBarPct = Math.min(100, Math.max(0, kpi.porcentajeRecuperacionReal));
   const isCapitalRecovered = kpi.porcentajeRecuperacionReal >= 100;
 
@@ -179,40 +174,6 @@ export const DashboardView: React.FC = () => {
           </p>
         </div>
       </div>
-
-      {/* Automatic Business Rule Audit Banner */}
-      {recentAuditCorrections.length > 0 && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50/90 p-4 shadow-sm">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div className="flex items-start gap-3">
-              <div className="mt-0.5 rounded-lg bg-amber-100 p-2 text-amber-700">
-                <ShieldCheck className="h-5 w-5" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-amber-950">
-                  Corrección automática de lógica aplicada ({recentAuditCorrections.length} registros)
-                </h3>
-                <ul className="mt-1 space-y-1 text-xs text-amber-900">
-                  {recentAuditCorrections.slice(0, 3).map((entry) => (
-                    <li key={entry.id} className="flex items-start gap-1.5">
-                      <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-600" />
-                      <span>
-                        <strong>{entry.mensaje}</strong> {entry.detalle}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-            <button
-              onClick={() => setActiveTab('import_export')}
-              className="shrink-0 self-start rounded-lg bg-amber-200/70 px-3 py-1.5 text-xs font-semibold text-amber-950 transition hover:bg-amber-200"
-            >
-              Ver auditoría completa
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Primary KPI Grid */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">

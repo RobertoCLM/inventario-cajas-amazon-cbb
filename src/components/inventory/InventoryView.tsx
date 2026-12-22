@@ -418,35 +418,76 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onStartComboSale }
                       {/* 10. Estado */}
                       <td className="px-3 py-2.5">
                         {p.ventaId ? (
-                          <button
-                            type="button"
-                            onClick={() => setActiveTab('sales')}
-                            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold ${STATUS_STYLE[p.estado]}`}
-                            title="Gestionado automáticamente desde Ventas y Abonos"
-                          >
-                            <span>{p.estado}</span>
-                            <span className="font-mono text-[10px] opacity-80">({p.ventaId})</span>
-                          </button>
+                          <div className="flex flex-col gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('sales')}
+                              className={`inline-flex w-fit items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold ${STATUS_STYLE[p.estado]}`}
+                              title="Gestionado automáticamente desde Ventas y Abonos"
+                            >
+                              <span>{p.estado}</span>
+                              <span className="font-mono text-[10px] opacity-80">({p.ventaId})</span>
+                            </button>
+                            {p.estado === 'Reservado' && (
+                              <span
+                                className={`inline-flex w-fit items-center rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                                  metrics.cobradoRealItem > 0
+                                    ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                                    : 'bg-slate-100 text-slate-500'
+                                }`}
+                              >
+                                {metrics.cobradoRealItem > 0
+                                  ? `Seña: ${formatBsCompact(metrics.cobradoRealItem)}`
+                                  : 'Sin seña (Bs 0)'}
+                              </span>
+                            )}
+                          </div>
                         ) : (
-                          <select
-                            value={p.estado}
-                            onChange={(e) => {
-                              const nextStatus = e.target.value as ProductStatus;
-                              saveProduct({
-                                ...p,
-                                estado: nextStatus,
-                                precioVendidoReal:
-                                  nextStatus === 'Disponible' ? 0 : p.precioVendidoReal,
-                              });
-                            }}
-                            className={`w-full rounded-lg border px-2 py-1 text-[11px] font-semibold focus:outline-none ${STATUS_STYLE[p.estado]}`}
-                          >
-                            {PRODUCT_STATUSES.map((st) => (
-                              <option key={st} value={st}>
-                                {st}
-                              </option>
-                            ))}
-                          </select>
+                          <div className="space-y-1">
+                            <select
+                              value={p.estado}
+                              onChange={(e) => {
+                                const nextStatus = e.target.value as ProductStatus;
+                                saveProduct({
+                                  ...p,
+                                  estado: nextStatus,
+                                  precioVendidoReal:
+                                    nextStatus === 'Disponible' ? 0 : p.precioVendidoReal,
+                                  montoSena: nextStatus === 'Reservado' ? (p.montoSena ?? 0) : 0,
+                                });
+                              }}
+                              className={`w-full rounded-lg border px-2 py-1 text-[11px] font-semibold focus:outline-none ${STATUS_STYLE[p.estado]}`}
+                            >
+                              {PRODUCT_STATUSES.map((st) => (
+                                <option key={st} value={st}>
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                            {p.estado === 'Reservado' && (
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] font-bold text-amber-800">Seña Bs:</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="any"
+                                  value={p.montoSena ?? 0}
+                                  onChange={(e) =>
+                                    saveProduct({
+                                      ...p,
+                                      montoSena: round2(Number(e.target.value) || 0),
+                                    })
+                                  }
+                                  placeholder="0"
+                                  title="Monto de seña / adelanto de reserva (Bs)"
+                                  className="w-16 rounded-md border border-amber-300 bg-amber-50/70 px-1.5 py-0.5 text-right text-[11px] font-bold text-amber-950 focus:border-amber-500 focus:bg-white focus:outline-none"
+                                />
+                                <span className="text-[10px] text-slate-400">
+                                  {(p.montoSena ?? 0) > 0 ? 'con seña' : 'sin seña'}
+                                </span>
+                              </div>
+                            )}
+                          </div>
                         )}
                       </td>
 

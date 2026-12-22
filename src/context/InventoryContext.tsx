@@ -9,6 +9,7 @@ import {
   Product,
   Sale,
   SaleItem,
+  SaleType,
 } from '../types/inventory';
 import {
   allocateComboPrices,
@@ -102,7 +103,12 @@ interface InventoryContextValue {
 
   // Sales & Payments (Ventas_y_Abonos) actions
   createSale: (payload: {
+    tipoVenta?: SaleType;
+    boxId?: string | null;
+    loteDescripcion?: string;
+    loteCantidadAprox?: number;
     fecha: string;
+    fechaProximoPago?: string;
     cliente: string;
     telefono: string;
     items: Array<{
@@ -116,13 +122,18 @@ interface InventoryContextValue {
     }>;
     totalVenta: number;
     entregado: boolean;
-    abonoInicial?: { montoBs: number; metodo: PaymentMethod; nota: string };
+    abonoInicial?: { montoBs: number; metodo: PaymentMethod; nota: string; fecha?: string };
     notas: string;
   }) => Sale;
   updateSale: (
     saleId: string,
     payload: {
+      tipoVenta?: SaleType;
+      boxId?: string | null;
+      loteDescripcion?: string;
+      loteCantidadAprox?: number;
       fecha: string;
+      fechaProximoPago?: string;
       cliente: string;
       telefono: string;
       items: Array<{
@@ -141,7 +152,8 @@ interface InventoryContextValue {
   ) => void;
   addPaymentToSale: (
     saleId: string,
-    payment: Omit<PaymentRecord, 'id'>
+    payment: Omit<PaymentRecord, 'id'>,
+    nextFechaProximoPago?: string
   ) => void;
   deletePaymentFromSale: (saleId: string, paymentId: string) => void;
   toggleSaleDelivered: (saleId: string, entregado: boolean) => void;
@@ -515,11 +527,12 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           prev.products.filter((p) => p.boxId === boxId).map((p) => p.id)
         );
         const nextSales = prev.sales
+          .filter((s) => !(s.items.length === 0 && s.boxId === boxId))
           .map((s) => ({
             ...s,
             items: s.items.filter((i) => !removedProductIds.has(i.productId)),
           }))
-          .filter((s) => s.items.length > 0)
+          .filter((s) => s.tipoVenta === 'lote_libre' || s.items.length > 0)
           .map(recalculateSale);
 
         if (target) {
@@ -674,7 +687,12 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const createSale = useCallback(
     (payload: {
+      tipoVenta?: SaleType;
+      boxId?: string | null;
+      loteDescripcion?: string;
+      loteCantidadAprox?: number;
       fecha: string;
+      fechaProximoPago?: string;
       cliente: string;
       telefono: string;
       items: Array<{
@@ -688,34 +706,48 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }>;
       totalVenta: number;
       entregado: boolean;
-      abonoInicial?: { montoBs: number; metodo: PaymentMethod; nota: string };
+      abonoInicial?: { montoBs: number; metodo: PaymentMethod; nota: string; fecha?: string };
       notas: string;
     }): Sale => {
-      const hasCustomAllocated = payload.items.every((i) => typeof i.precioAcordado === 'number');
-      const allocatedItems: SaleItem[] = hasCustomAllocated
-        ? payload.items.map((i) => ({
-            ...i,
-            precioAcordado: round2(i.precioAcordado ?? i.precioLista),
-          }))
-        : allocateComboPrices(payload.items, payload.totalVenta);
+      const isLoteLibre = payload.tipoVenta === 'lote_libre' || payload.items.length === 0;
+      const hasCustomAllocated =
+        !isLoteLibre && payload.items.every((i) => typeof i.precioAcordado === 'number');
+      const allocatedItems: SaleItem[] = isLoteLibre
+        ? []
+        : hasCustomAllocated
+          ? payload.items.map((i) => ({
+              ...i,
+              precioAcordado: round2(i.precioAcordado ?? i.precioLista),
+            }))
+          : allocateComboPrices(payload.items, payload.totalVenta);
 
       const abonos: PaymentRecord[] =
         payload.abonoInicial && payload.abonoInicial.montoBs > 0
           ? [
               {
                 id: createId('abn'),
-                fecha: payload.fecha,
+                fecha: payload.abonoInicial.fecha || payload.fecha,
                 montoBs: round2(payload.abonoInicial.montoBs),
                 metodo: payload.abonoInicial.metodo,
-                nota: payload.abonoInicial.nota || 'Abono inicial',
+                nota: payload.abonoInicial.nota || 'Pago #1 (Inicial)',
               },
             ]
           : [];
 
-      const saleNum = String(state.sales.length + 1).padStart(4, '0');
+      const prefix = isLoteLibre ? 'LOT' : 'VTA';
+      const existingCount = state.sales.length + 1;
+      const saleNum = String(existingCount).padStart(4, '0');
       const newSale = recalculateSale({
-        id: `VTA-${saleNum}`,
+        id: `${prefix}-${saleNum}`,
+        tipoVenta: isLoteLibre ? 'lote_libre' : 'articulos',
+        boxId: isLoteLibre ? payload.boxId ?? null : allocatedItems[0]?.boxId ?? null,
+        loteDescripcion: isLoteLibre
+          ? payload.loteDescripcion?.trim() || 'Lote surtido para cliente'
+          : undefined,
+        loteCantidadAprox:
+          isLoteLibre && payload.loteCantidadAprox ? Math.max(1, payload.loteCantidadAprox) : undefined,
         fecha: payload.fecha,
+        fechaProximoPago: payload.fechaProximoPago?.trim() || undefined,
         cliente: payload.cliente.trim() || 'Cliente sin nombre',
         telefono: payload.telefono.trim(),
         items: allocatedItems,
@@ -739,7 +771,9 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       pushToast({
         type: 'success',
-        title: `Venta ${newSale.id} registrada (${allocatedItems.length} ítem${allocatedItems.length > 1 ? 's' : ''})`,
+        title: isLoteLibre
+          ? `Lote ${newSale.id} registrado para ${newSale.cliente}`
+          : `Venta ${newSale.id} registrada (${allocatedItems.length} ítem${allocatedItems.length > 1 ? 's' : ''})`,
         detail: `Total: ${formatBsCompact(newSale.totalVenta)} • Pagado: ${formatBsCompact(newSale.totalPagado)} • Saldo: ${formatBsCompact(newSale.saldoPendiente)}`,
       });
 
@@ -752,7 +786,12 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     (
       saleId: string,
       payload: {
+        tipoVenta?: SaleType;
+        boxId?: string | null;
+        loteDescripcion?: string;
+        loteCantidadAprox?: number;
         fecha: string;
+        fechaProximoPago?: string;
         cliente: string;
         telefono: string;
         items: Array<{
@@ -773,7 +812,13 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         const existingSale = prev.sales.find((s) => s.id === saleId);
         if (!existingSale) return prev;
 
-        const allocatedItems = allocateComboPrices(payload.items, payload.totalVenta);
+        const isLoteLibre =
+          (payload.tipoVenta ?? existingSale.tipoVenta) === 'lote_libre' ||
+          (payload.items.length === 0 && existingSale.tipoVenta === 'lote_libre');
+
+        const allocatedItems = isLoteLibre
+          ? []
+          : allocateComboPrices(payload.items, payload.totalVenta);
         const sanitizedAbonos = payload.abonos
           .filter((a) => Number(a.montoBs) > 0)
           .map((a) => ({
@@ -783,7 +828,14 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
         const updatedSale = recalculateSale({
           ...existingSale,
+          tipoVenta: isLoteLibre ? 'lote_libre' : 'articulos',
+          boxId: isLoteLibre ? (payload.boxId ?? existingSale.boxId ?? null) : (allocatedItems[0]?.boxId ?? null),
+          loteDescripcion: isLoteLibre
+            ? payload.loteDescripcion?.trim() || existingSale.loteDescripcion || 'Lote para cliente'
+            : undefined,
+          loteCantidadAprox: isLoteLibre ? payload.loteCantidadAprox : undefined,
           fecha: payload.fecha,
+          fechaProximoPago: payload.fechaProximoPago?.trim() || undefined,
           cliente: payload.cliente.trim() || 'Cliente sin nombre',
           telefono: payload.telefono.trim(),
           items: allocatedItems,
@@ -811,7 +863,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
         pushToast({
           type: 'success',
-          title: `Venta ${saleId} actualizada`,
+          title: `${isLoteLibre ? 'Lote' : 'Venta'} ${saleId} actualizado`,
           detail: `Total: ${formatBsCompact(updatedSale.totalVenta)} • Pagado: ${formatBsCompact(updatedSale.totalPagado)} • Saldo: ${formatBsCompact(updatedSale.saldoPendiente)}`,
         });
 
@@ -826,7 +878,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   );
 
   const addPaymentToSale = useCallback(
-    (saleId: string, payment: Omit<PaymentRecord, 'id'>) => {
+    (saleId: string, payment: Omit<PaymentRecord, 'id'>, nextFechaProximoPago?: string) => {
       setState((prev) => {
         const nextSales = prev.sales.map((s) => {
           if (s.id !== saleId) return s;
@@ -835,10 +887,18 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             id: createId('abn'),
             montoBs: round2(Math.max(0, payment.montoBs)),
           };
-          return recalculateSale({
+          const updated = recalculateSale({
             ...s,
             abonos: [...s.abonos, record],
+            fechaProximoPago:
+              nextFechaProximoPago !== undefined
+                ? nextFechaProximoPago.trim() || undefined
+                : s.fechaProximoPago,
           });
+          if (updated.estadoPago === 'Pagado 100%') {
+            updated.fechaProximoPago = undefined;
+          }
+          return updated;
         });
 
         const synced = syncProductsAndSales(prev.products, nextSales);
@@ -846,10 +906,10 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         if (updatedSale) {
           pushToast({
             type: 'success',
-            title: `Abono registrado en ${saleId} (${formatBsCompact(payment.montoBs)})`,
+            title: `Pago #${updatedSale.abonos.length} registrado en ${saleId} (${formatBsCompact(payment.montoBs)})`,
             detail:
               updatedSale.estadoPago === 'Pagado 100%'
-                ? '¡Venta liquidada al 100%! Todos los productos pasaron a "Vendido (100% pagado)".'
+                ? '¡Liquidado al 100%! Todos los ítems pasaron a "Vendido (100% pagado)".'
                 : `Nuevo saldo pendiente: ${formatBsCompact(updatedSale.saldoPendiente)}`,
           });
         }

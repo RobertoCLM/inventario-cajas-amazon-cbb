@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CreditCard, X } from 'lucide-react';
+import { Calendar, CreditCard, X } from 'lucide-react';
 import { PaymentMethod, Sale } from '../../types/inventory';
 import { useInventory } from '../../context/InventoryContext';
 import { formatBs, round2 } from '../../utils/businessRules';
@@ -15,28 +15,35 @@ export const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ sale, onClose 
   const [montoBs, setMontoBs] = useState(0);
   const [metodo, setMetodo] = useState<PaymentMethod>('QR');
   const [nota, setNota] = useState('');
+  const [nextDueDate, setNextDueDate] = useState('');
 
   useEffect(() => {
     if (!sale) return;
     setFecha(new Date().toISOString().slice(0, 10));
     setMontoBs(round2(sale.saldoPendiente));
     setMetodo('QR');
-    setNota('');
+    setNota(`Pago #${sale.abonos.length + 1}`);
+    setNextDueDate(sale.fechaProximoPago ?? '');
   }, [sale]);
 
   if (!sale) return null;
 
+  const paymentNumber = sale.abonos.length + 1;
   const remainingAfter = round2(Math.max(0, sale.saldoPendiente - montoBs));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (montoBs <= 0) return;
-    addPaymentToSale(sale.id, {
-      fecha,
-      montoBs: round2(montoBs),
-      metodo,
-      nota: nota.trim() || `Abono (${metodo})`,
-    });
+    addPaymentToSale(
+      sale.id,
+      {
+        fecha,
+        montoBs: round2(montoBs),
+        metodo,
+        nota: nota.trim() || `Pago #${paymentNumber} (${metodo})`,
+      },
+      remainingAfter > 0 ? nextDueDate : ''
+    );
     onClose();
   };
 
@@ -50,7 +57,7 @@ export const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ sale, onClose 
             </div>
             <div>
               <h3 className="text-base font-bold text-slate-900">
-                Registrar Abono — {sale.id}
+                Registrar Pago #{paymentNumber} — {sale.id}
               </h3>
               <p className="text-xs text-slate-500">
                 Cliente: <strong>{sale.cliente}</strong> • Saldo actual:{' '}
@@ -69,7 +76,9 @@ export const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ sale, onClose 
         <form onSubmit={handleSubmit} className="space-y-4 p-5">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Fecha</label>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Fecha de este Pago
+              </label>
               <input
                 type="date"
                 required
@@ -94,7 +103,7 @@ export const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ sale, onClose 
 
           <div>
             <div className="mb-1 flex items-center justify-between">
-              <label className="text-xs font-semibold text-slate-700">Monto del Abono (Bs)</label>
+              <label className="text-xs font-semibold text-slate-700">Monto del Pago (Bs)</label>
               <button
                 type="button"
                 onClick={() => setMontoBs(round2(sale.saldoPendiente))}
@@ -114,6 +123,21 @@ export const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ sale, onClose 
             />
           </div>
 
+          {remainingAfter > 0 && (
+            <div>
+              <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-amber-800">
+                <Calendar className="h-3.5 w-3.5" />
+                Fecha acordada para el siguiente pago (Opcional)
+              </label>
+              <input
+                type="date"
+                value={nextDueDate}
+                onChange={(e) => setNextDueDate(e.target.value)}
+                className="w-full rounded-xl border border-amber-200 bg-amber-50/40 px-3 py-2 text-sm text-amber-950"
+              />
+            </div>
+          )}
+
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">
               Referencia / Nota
@@ -122,19 +146,19 @@ export const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ sale, onClose 
               type="text"
               value={nota}
               onChange={(e) => setNota(e.target.value)}
-              placeholder="Ej. Pago por QR Banco Unión"
+              placeholder={`Ej. Pago #${paymentNumber} por QR`}
               className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
             />
           </div>
 
           <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
-            Saldo después de este abono:{' '}
+            Saldo después de este pago:{' '}
             <strong className={remainingAfter === 0 ? 'text-emerald-700' : 'text-amber-700'}>
               {formatBs(remainingAfter)}
             </strong>
             {remainingAfter === 0 && (
               <p className="mt-1 font-semibold text-emerald-700">
-                Todos los ítems de esta venta pasarán automáticamente a "Vendido (100% pagado)".
+                ¡Liquidado al 100%! Todos los ítems vinculados pasarán a "Vendido (100% pagado)".
               </p>
             )}
           </div>
@@ -151,7 +175,7 @@ export const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ sale, onClose 
               type="submit"
               className="rounded-xl bg-emerald-600 px-5 py-2 text-sm font-bold text-white shadow-sm hover:bg-emerald-700"
             >
-              Guardar Abono
+              Guardar Pago #{paymentNumber}
             </button>
           </div>
         </form>
