@@ -15,6 +15,7 @@ import {
   QrCode,
   Receipt,
   ShoppingBag,
+  Sparkles,
   Trash2,
   Truck,
   Users,
@@ -28,6 +29,7 @@ import { AddPaymentModal } from './AddPaymentModal';
 import { EditSaleModal } from './EditSaleModal';
 import { ReceiptModal } from './ReceiptModal';
 import { PaymentQrModal } from './PaymentQrModal';
+import { PaymentQrReceiptModal } from './PaymentQrReceiptModal';
 
 interface SalesViewProps {
   onOpenNewSale: () => void;
@@ -93,6 +95,10 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
   const [editingSale, setEditingSale] = useState<Sale | null>(null);
   const [receiptSale, setReceiptSale] = useState<Sale | null>(null);
   const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [qrReceiptTarget, setQrReceiptTarget] = useState<{
+    sale: Sale;
+    payment: PaymentRecord & { numero: number };
+  } | null>(null);
   const [editingPaymentKey, setEditingPaymentKey] = useState<{
     saleId: string;
     paymentId: string;
@@ -948,20 +954,82 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                                                 #{ab.numero}
                                               </td>
                                               <td className="whitespace-nowrap px-2 py-2 font-semibold text-slate-800">
-                                                {ab.fecha}
+                                                <div>{ab.fecha}</div>
+                                                {ab.horaPago && (
+                                                  <span className="text-[10px] font-medium text-slate-400">
+                                                    {ab.horaPago}
+                                                  </span>
+                                                )}
                                               </td>
                                               <td className="px-2 py-2">
-                                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700">
-                                                  {ab.metodo}
-                                                </span>
+                                                {ab.metodo === 'QR' ||
+                                                ab.metodo === 'Transferencia' ? (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      setQrReceiptTarget({ sale, payment: ab })
+                                                    }
+                                                    title={
+                                                      ab.comprobantePhotoKey || ab.pagadorNombre
+                                                        ? `Ver comprobante ${ab.metodo} guardado y datos del pagador`
+                                                        : `Subir captura ${ab.metodo} y leer fecha, monto y pagador con IA`
+                                                    }
+                                                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold transition ${
+                                                      ab.comprobantePhotoKey || ab.pagadorNombre
+                                                        ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100'
+                                                        : 'bg-violet-50 text-violet-700 ring-1 ring-violet-200 hover:bg-violet-100'
+                                                    }`}
+                                                  >
+                                                    {ab.comprobantePhotoKey || ab.pagadorNombre ? (
+                                                      <CheckCircle2 className="h-3 w-3" />
+                                                    ) : (
+                                                      <Sparkles className="h-3 w-3" />
+                                                    )}
+                                                    <span>{ab.metodo}</span>
+                                                  </button>
+                                                ) : (
+                                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                                                    {ab.metodo}
+                                                  </span>
+                                                )}
                                               </td>
                                               <td className="px-2 py-2 text-slate-500">
                                                 <div>{ab.nota || '—'}</div>
-                                                {ab.cobradoPor && (
-                                                  <span className="text-[10px] font-semibold text-indigo-600">
-                                                    Cobró: {ab.cobradoPor}
-                                                  </span>
-                                                )}
+                                                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px]">
+                                                  {ab.cobradoPor && (
+                                                    <span className="font-semibold text-indigo-600">
+                                                      Cobró: {ab.cobradoPor}
+                                                    </span>
+                                                  )}
+                                                  {ab.pagadorNombre && (
+                                                    <span
+                                                      className={`inline-flex items-center gap-1 font-semibold ${
+                                                        ab.esPagoTercero
+                                                          ? 'text-amber-700'
+                                                          : 'text-emerald-700'
+                                                      }`}
+                                                    >
+                                                      Pagó: {ab.pagadorNombre}
+                                                      {ab.esPagoTercero && (
+                                                        <span className="rounded bg-amber-100 px-1 py-0.2 text-[9px] font-extrabold text-amber-900 ring-1 ring-amber-300">
+                                                          Tercero
+                                                        </span>
+                                                      )}
+                                                    </span>
+                                                  )}
+                                                  {(ab.bancoOrigen || ab.referenciaBancaria) && (
+                                                    <span className="text-slate-400">
+                                                      {[
+                                                        ab.bancoOrigen,
+                                                        ab.referenciaBancaria
+                                                          ? `Ref: ${ab.referenciaBancaria}`
+                                                          : '',
+                                                      ]
+                                                        .filter(Boolean)
+                                                        .join(' • ')}
+                                                    </span>
+                                                  )}
+                                                </div>
                                               </td>
                                               <td className="whitespace-nowrap px-2 py-2 text-right font-bold text-emerald-700">
                                                 {formatBs(ab.montoBs)}
@@ -1079,6 +1147,11 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
       <EditSaleModal sale={editingSale} onClose={() => setEditingSale(null)} />
       <ReceiptModal sale={receiptSale} onClose={() => setReceiptSale(null)} />
       <PaymentQrModal open={qrModalOpen} onClose={() => setQrModalOpen(false)} />
+      <PaymentQrReceiptModal
+        sale={qrReceiptTarget?.sale ?? null}
+        payment={qrReceiptTarget?.payment ?? null}
+        onClose={() => setQrReceiptTarget(null)}
+      />
     </div>
   );
 };

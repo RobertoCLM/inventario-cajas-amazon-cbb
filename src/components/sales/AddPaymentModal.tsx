@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, CreditCard, Loader2, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, Calendar, CreditCard, Loader2, Sparkles, Users, X } from 'lucide-react';
 import { PaymentMethod, Sale } from '../../types/inventory';
 import { useInventory } from '../../context/InventoryContext';
-import { formatBs, round2 } from '../../utils/businessRules';
-import { compressImageBlob } from '../../utils/imageCompressor';
+import { createId, formatBs, round2 } from '../../utils/businessRules';
 import {
   getSavedGeminiApiKey,
+  isThirdPartyPayer,
   scanPaymentReceiptFromImage,
 } from '../../services/ai/geminiService';
 
@@ -15,22 +15,39 @@ interface AddPaymentModalProps {
 }
 
 export const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ sale, onClose }) => {
-  const { addPaymentToSale, pushToast, setActiveTab, getDefaultCollectorName } = useInventory();
+  const {
+    addPaymentToSale,
+    savePaymentReceiptPhoto,
+    pushToast,
+    getDefaultCollectorName,
+  } = useInventory();
   const [fecha, setFecha] = useState(() => new Date().toISOString().slice(0, 10));
+  const [horaPago, setHoraPago] = useState('');
   const [montoBs, setMontoBs] = useState(0);
   const [metodo, setMetodo] = useState<PaymentMethod>('QR');
   const [nota, setNota] = useState('');
   const [cobradoPor, setCobradoPor] = useState('');
+  const [pagadorNombre, setPagadorNombre] = useState('');
+  const [esPagoTercero, setEsPagoTercero] = useState(false);
+  const [bancoOrigen, setBancoOrigen] = useState('');
+  const [referenciaBancaria, setReferenciaBancaria] = useState('');
+  const [comprobantePhotoKey, setComprobantePhotoKey] = useState<string | undefined>(undefined);
   const [nextDueDate, setNextDueDate] = useState('');
   const [scanningReceipt, setScanningReceipt] = useState(false);
 
   useEffect(() => {
     if (!sale) return;
     setFecha(new Date().toISOString().slice(0, 10));
+    setHoraPago('');
     setMontoBs(round2(sale.saldoPendiente));
     setMetodo('QR');
     setNota(`Pago #${sale.abonos.length + 1}`);
     setCobradoPor(getDefaultCollectorName());
+    setPagadorNombre('');
+    setEsPagoTercero(false);
+    setBancoOrigen('');
+    setReferenciaBancaria('');
+    setComprobantePhotoKey(undefined);
     setNextDueDate(sale.fechaProximoPago ?? '');
   }, [getDefaultCollectorName, sale]);
 
@@ -40,30 +57,40 @@ export const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ sale, onClose 
   const remainingAfter = round2(Math.max(0, sale.saldoPendiente - montoBs));
 
   const handleScanReceipt = async (file: File) => {
-    const apiKey = getSavedGeminiApiKey();
-    if (!apiKey) {
-      pushToast({
-        type: 'warning',
-        title: 'Configura tu Gemini API Key gratuita en Asistente IA',
-        detail: 'Activa el lector automático de comprobantes QR/transferencia.',
-      });
-      onClose();
-      setActiveTab('ai');
-      return;
-    }
-
     setScanningReceipt(true);
     try {
-      const compressed = await compressImageBlob(file, { maxDimension: 1000, quality: 0.8 });
-      const parsed = await scanPaymentReceiptFromImage(apiKey, compressed.dataUrl);
+      const saved = await savePaymentReceiptPhoto(sale.id, createId('rcp'), file);
+      setComprobantePhotoKey(saved.photoKey);
+
+      const apiKey = getSavedGeminiApiKey();
+      if (!apiKey) {
+        pushToast({
+          type: 'warning',
+          title: 'Comprobante guardado — falta Gemini API Key para leerlo solo',
+          detail: 'Activa tu clave gratuita en "Asistente IA" para leer fecha, monto y pagador.',
+        });
+        return;
+      }
+
+      const parsed = await scanPaymentReceiptFromImage(apiKey, saved.dataUrl, sale.cliente);
       if (parsed.fecha) setFecha(parsed.fecha);
+      if (parsed.horaPago) setHoraPago(parsed.horaPago);
       if (parsed.montoBs > 0) setMontoBs(parsed.montoBs);
       setMetodo(parsed.metodo);
+      if (parsed.pagadorNombre) {
+        setPagadorNombre(parsed.pagadorNombre);
+        setEsPagoTercero(isThirdPartyPayer(sale.cliente, parsed.pagadorNombre));
+      }
+      if (parsed.bancoOrigen) setBancoOrigen(parsed.bancoOrigen);
+      if (parsed.referenciaBancaria) setReferenciaBancaria(parsed.referenciaBancaria);
       setNota(parsed.referencia || `Pago #${paymentNumber} (${parsed.metodo})`);
+      const thirdParty = isThirdPartyPayer(sale.cliente, parsed.pagadorNombre);
       pushToast({
         type: 'success',
-        title: '✨ Comprobante QR / Transferencia leído',
-        detail: `${parsed.fecha} • ${formatBs(parsed.montoBs)} • ${parsed.metodo}`,
+        title: thirdParty
+          ? `✨ Comprobante leído (Tercero: ${parsed.pagadorNombre})`
+          : '✨ Comprobante QR / Transferencia leído',
+        detail: `${parsed.fecha}${parsed.horaPago ? ` ${parsed.horaPago}` : ''} • ${formatBs(parsed.montoBs)} • ${parsed.metodo}`,
       });
     } catch (err) {
       pushToast({
@@ -83,10 +110,16 @@ export const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ sale, onClose 
       sale.id,
       {
         fecha,
+        horaPago: horaPago.trim() || undefined,
         montoBs: round2(montoBs),
         metodo,
         nota: nota.trim() || `Pago #${paymentNumber} (${metodo})`,
         cobradoPor: cobradoPor.trim() || getDefaultCollectorName(),
+        pagadorNombre: pagadorNombre.trim() || undefined,
+        esPagoTercero: pagadorNombre.trim() ? esPagoTercero : false,
+        bancoOrigen: bancoOrigen.trim() || undefined,
+        referenciaBancaria: referenciaBancaria.trim() || undefined,
+        comprobantePhotoKey,
       },
       remainingAfter > 0 ? nextDueDate : ''
     );
@@ -119,12 +152,14 @@ export const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ sale, onClose 
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 p-5">
+        <form onSubmit={handleSubmit} className="max-h-[80vh] space-y-3.5 overflow-y-auto p-5">
           {/* AI QR / Bank Receipt Reader */}
           <div className="flex items-center justify-between gap-2 rounded-xl border border-violet-200 bg-violet-50/60 px-3 py-2.5">
             <div className="text-[11px] text-violet-950">
               <p className="font-bold">¿Te mandaron captura de pago QR / banco?</p>
-              <p className="text-violet-800/80">La IA extrae fecha, monto Bs y referencia solo.</p>
+              <p className="text-violet-800/80">
+                La IA extrae fecha, monto, banco, referencia y detecta si pagó un tercero.
+              </p>
             </div>
             <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-[11px] font-bold text-white shadow-sm hover:bg-violet-700">
               {scanningReceipt ? (
@@ -208,6 +243,50 @@ export const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ sale, onClose 
                 onChange={(e) => setNextDueDate(e.target.value)}
                 className="w-full rounded-xl border border-amber-200 bg-amber-50/40 px-3 py-2 text-sm text-amber-950"
               />
+            </div>
+          )}
+
+          {(metodo === 'QR' || metodo === 'Transferencia') && (
+            <div
+              className={`rounded-xl border p-2.5 ${
+                esPagoTercero
+                  ? 'border-amber-300 bg-amber-50/60'
+                  : 'border-slate-200 bg-slate-50/60'
+              }`}
+            >
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700">
+                  <Users className="h-3 w-3 text-slate-500" />
+                  Pagado por (Titular del QR / Tercero — opcional)
+                </label>
+                {esPagoTercero && (
+                  <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-200/80 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-950">
+                    <AlertTriangle className="h-2.5 w-2.5" /> Tercero
+                  </span>
+                )}
+              </div>
+              <input
+                type="text"
+                value={pagadorNombre}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPagadorNombre(val);
+                  setEsPagoTercero(isThirdPartyPayer(sale.cliente, val));
+                }}
+                placeholder={`Nombre en el banco (si no es ${sale.cliente})`}
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+              />
+              {(bancoOrigen || referenciaBancaria) && (
+                <p className="mt-1 text-[10px] font-medium text-slate-500">
+                  {[
+                    bancoOrigen,
+                    referenciaBancaria ? `Ref: ${referenciaBancaria}` : '',
+                    horaPago ? `Hora: ${horaPago}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' • ')}
+                </p>
+              )}
             </div>
           )}
 

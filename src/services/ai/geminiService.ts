@@ -206,18 +206,52 @@ Reglas:
 
 export interface ScannedReceiptResult {
   fecha: string; // YYYY-MM-DD
+  horaPago: string; // HH:mm o ''
   montoBs: number;
   metodo: PaymentMethod;
-  referencia: string;
+  pagadorNombre: string; // Titular de la cuenta emisora / ordenante (puede ser tercero)
+  bancoOrigen: string; // Banco o billetera emisora
+  referenciaBancaria: string; // Nro de operación / transacción / comprobante
+  referencia: string; // Nota resumida
+}
+
+function normalizeNameWords(raw: string): string[] {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3);
+}
+
+/**
+ * Checks whether the bank account holder who sent the QR/transfer differs from the sale's client.
+ * Returns true if pagadorNombre is present and shares no significant word with cliente.
+ */
+export function isThirdPartyPayer(cliente: string, pagadorNombre?: string): boolean {
+  const payer = (pagadorNombre || '').trim();
+  const client = (cliente || '').trim();
+  if (!payer || !client) return false;
+  const payerWords = normalizeNameWords(payer);
+  const clientWords = normalizeNameWords(client);
+  if (payerWords.length === 0 || clientWords.length === 0) return false;
+  const hasMatch = payerWords.some((pw) =>
+    clientWords.some((cw) => cw === pw || cw.includes(pw) || pw.includes(cw))
+  );
+  return !hasMatch;
 }
 
 /**
  * 1B. Multimodal QR / Transfer Receipt Scanner (Bolivia: Banco Unión, BNB, Bisa,
  * Mercantil Santa Cruz, Ganadero, Tigo Money, Yape Bolivia, Simple QR, etc.).
+ * Extracts payer name (critical when a 3rd party pays on behalf of the client),
+ * date, time, amount Bs, bank, and transaction reference.
  */
 export async function scanPaymentReceiptFromImage(
   apiKey: string,
-  imageDataUrl: string
+  imageDataUrl: string,
+  expectedClientName?: string
 ): Promise<ScannedReceiptResult> {
   const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
   if (!match) {
@@ -226,20 +260,26 @@ export async function scanPaymentReceiptFromImage(
   const [, mimeType, base64Data] = match;
   const todayIso = new Date().toISOString().slice(0, 10);
 
-  const prompt = `Analiza esta captura/foto de comprobante de pago en Bolivia (QR Simple, Banco Unión, BNB, Banco Mercantil Santa Cruz, Banco Bisa, Ganadero, Económico, Sol, Tigo Money, Yape Bolivia, transferencia bancaria o recibo de efectivo).
+  const prompt = `Analiza esta captura/foto de comprobante de pago en Bolivia (QR Simple, Banco Unión, BNB, Banco Mercantil Santa Cruz, Banco Bisa, Ganadero, Económico, Sol, FIE, BCP, Tigo Money, Yape Bolivia, transferencia bancaria o recibo).
+${expectedClientName ? `Contexto: El cliente registrado en la venta es "${expectedClientName}", pero el comprobante puede haber sido pagado por un TERCERO (familiar, pareja, amigo). Extrae el nombre REAL de quien envía/paga el dinero tal como figura en el comprobante.` : ''}
 
 Devuelve ÚNICAMENTE un JSON válido con esta estructura exacta:
 {
-  "fecha": "YYYY-MM-DD (si no se distingue el año o fecha, usa ${todayIso})",
+  "fecha": "YYYY-MM-DD (fecha exacta de la transacción en el comprobante; si no se distingue, usa ${todayIso})",
+  "horaPago": "HH:mm (hora de la transacción si aparece, ej. 14:35; si no aparece, cadena vacía)",
   "montoBs": 150.50,
   "metodo": "Elige exactamente uno: QR, Transferencia, o Efectivo",
-  "referencia": "Resumen corto: banco + nro de operación o nombre del pagador (máx 60 caracteres)"
+  "pagadorNombre": "Nombre completo de quien REALIZA/ENVÍA el pago (Cuenta Origen / Ordenante / Remitente / Titular que paga; NO el beneficiario que recibe). Si no figura, cadena vacía.",
+  "bancoOrigen": "Nombre del banco o billetera emisora (ej. Banco Unión, BNB, Mercantil Santa Cruz, Bisa, BCP, Yape Bolivia, Tigo Money). Si no figura, cadena vacía.",
+  "referenciaBancaria": "Número de comprobante, operación, transacción o glosa corta (ej. Nro. 849201). Si no figura, cadena vacía.",
+  "referencia": "Resumen muy corto para nota (máx 60 caracteres)"
 }
 
 Reglas:
 - montoBs debe ser un número positivo en Bolivianos (Bs), usando punto decimal si hay centavos.
 - Si menciona QR, Simple QR o código QR, metodo = "QR".
 - Si es transferencia bancaria ACH / interbancaria sin QR, metodo = "Transferencia".
+- Prioriza precisión en fecha, montoBs, pagadorNombre y referenciaBancaria.
 - Responde SOLO con el JSON.`;
 
   const rawText = await callGeminiApi({
@@ -276,12 +316,27 @@ Reglas:
     typeof parsed.fecha === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.fecha.trim())
       ? parsed.fecha.trim()
       : todayIso;
+  const horaPago =
+    typeof parsed.horaPago === 'string' && /^\d{1,2}:\d{2}/.test(parsed.horaPago.trim())
+      ? parsed.horaPago.trim().slice(0, 5)
+      : '';
+  const pagadorNombre = String(parsed.pagadorNombre || '').trim();
+  const bancoOrigen = String(parsed.bancoOrigen || '').trim();
+  const referenciaBancaria = String(parsed.referenciaBancaria || '').trim();
+
+  const fallbackNote = [bancoOrigen, referenciaBancaria ? `Ref ${referenciaBancaria}` : '']
+    .filter(Boolean)
+    .join(' • ');
 
   return {
     fecha,
+    horaPago,
     montoBs: round2(Math.max(0, Number(parsed.montoBs) || 0)),
     metodo,
-    referencia: String(parsed.referencia || `Comprobante ${metodo}`).trim(),
+    pagadorNombre,
+    bancoOrigen,
+    referenciaBancaria,
+    referencia: String(parsed.referencia || fallbackNote || `Comprobante ${metodo}`).trim(),
   };
 }
 

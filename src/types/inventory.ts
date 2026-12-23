@@ -75,10 +75,16 @@ export interface SaleItem {
 export interface PaymentRecord {
   id: string;
   fecha: string; // YYYY-MM-DD
+  horaPago?: string; // HH:mm extraída del comprobante QR/bancario
   montoBs: number;
   metodo: PaymentMethod;
   nota: string;
   cobradoPor?: string; // Nombre o correo de quien recibió el dinero (Roberto / Goldien)
+  pagadorNombre?: string; // Titular real de la cuenta que pagó (puede ser un tercero)
+  esPagoTercero?: boolean; // True si pagadorNombre no coincide con el cliente de la venta
+  bancoOrigen?: string; // Banco / billetera (Banco Unión, BNB, Bisa, Mercantil, Yape, Tigo Money...)
+  referenciaBancaria?: string; // N° de operación / transacción / glosa bancaria
+  comprobantePhotoKey?: string; // Captura comprimida en IndexedDB y Drive (Fotos/COMPROBANTES/)
 }
 
 export type SaleType = 'articulos' | 'lote_libre';

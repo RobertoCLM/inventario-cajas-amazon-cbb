@@ -111,6 +111,11 @@ interface InventoryContextValue {
   // Saved Bank Payment QRs (up to 2: Roberto / Socio)
   savePaymentQr: (slotId: string, label: string, file: File) => Promise<void>;
   deletePaymentQr: (slotId: string) => Promise<void>;
+  savePaymentReceiptPhoto: (
+    saleId: string,
+    paymentCode: string,
+    file: File
+  ) => Promise<{ photoKey: string; dataUrl: string }>;
   getDefaultCollectorName: () => string;
 
   // Sales & Payments (Ventas_y_Abonos) actions
@@ -808,6 +813,44 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [googleSession, pushToast]
   );
 
+  const savePaymentReceiptPhoto = useCallback(
+    async (saleId: string, paymentCode: string, file: File) => {
+      const stats = await compressImageBlob(file, {
+        maxDimension: 1000,
+        quality: 0.8,
+        preferWebP: true,
+      });
+      const safeCode = `${saleId}_${paymentCode}`.replace(/[^a-zA-Z0-9_-]/g, '');
+      const key = buildCanonicalPhotoKey('COMPROBANTES', safeCode);
+      const record: StoredPhotoRecord = {
+        key,
+        boxCode: 'COMPROBANTES',
+        productCode: safeCode,
+        fileName: `${safeCode}.webp`,
+        dataUrl: stats.dataUrl,
+        sizeBytes: stats.compressedSizeBytes,
+        width: stats.width,
+        height: stats.height,
+        updatedAt: new Date().toISOString(),
+      };
+      await photoStorage.savePhoto(record);
+      setPhotos((prev) => {
+        const next = new Map(prev);
+        next.set(key, record);
+        return next;
+      });
+      if (googleSession?.fotosFolderId && Date.now() < googleSession.expiresAt) {
+        uploadSinglePhotoToDrive(
+          googleSession.accessToken,
+          googleSession.fotosFolderId,
+          record
+        ).catch(() => {});
+      }
+      return { photoKey: key, dataUrl: stats.dataUrl };
+    },
+    [googleSession]
+  );
+
   const deletePaymentQr = useCallback(async (slotId: string) => {
     const key = buildCanonicalPhotoKey('QR_COBRO', slotId);
     await photoStorage.deletePhoto(key);
@@ -1207,10 +1250,29 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               ? {
                   ...a,
                   fecha: payment.fecha || a.fecha,
+                  horaPago: payment.horaPago !== undefined ? payment.horaPago.trim() || undefined : a.horaPago,
                   montoBs: round2(Math.max(0, Number(payment.montoBs) || 0)),
                   metodo: payment.metodo,
                   nota: payment.nota.trim(),
                   cobradoPor: payment.cobradoPor?.trim() || a.cobradoPor || getDefaultCollectorName(),
+                  pagadorNombre:
+                    payment.pagadorNombre !== undefined
+                      ? payment.pagadorNombre.trim() || undefined
+                      : a.pagadorNombre,
+                  esPagoTercero:
+                    payment.esPagoTercero !== undefined ? payment.esPagoTercero : a.esPagoTercero,
+                  bancoOrigen:
+                    payment.bancoOrigen !== undefined
+                      ? payment.bancoOrigen.trim() || undefined
+                      : a.bancoOrigen,
+                  referenciaBancaria:
+                    payment.referenciaBancaria !== undefined
+                      ? payment.referenciaBancaria.trim() || undefined
+                      : a.referenciaBancaria,
+                  comprobantePhotoKey:
+                    payment.comprobantePhotoKey !== undefined
+                      ? payment.comprobantePhotoKey || undefined
+                      : a.comprobantePhotoKey,
                 }
               : a
           );
@@ -2111,6 +2173,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       removeProductPhoto,
       savePaymentQr,
       deletePaymentQr,
+      savePaymentReceiptPhoto,
       getDefaultCollectorName,
       createSale,
       updateSale,
@@ -2167,6 +2230,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       removeProductPhoto,
       savePaymentQr,
       deletePaymentQr,
+      savePaymentReceiptPhoto,
       getDefaultCollectorName,
       createSale,
       updateSale,
