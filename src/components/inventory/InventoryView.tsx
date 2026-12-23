@@ -10,6 +10,7 @@ import {
   Image as ImageIcon,
   LayoutGrid,
   List,
+  Loader2,
   Megaphone,
   Percent,
   Plus,
@@ -32,6 +33,18 @@ import {
 import { ProductModal } from './ProductModal';
 import { PhotoPickerButtons, useIsMobileOrTouch } from '../common/PhotoPickerButtons';
 import { AdGeneratorModal } from '../ai/AdGeneratorModal';
+import { compressImageBlob } from '../../utils/imageCompressor';
+import {
+  getSavedGeminiApiKey,
+  searchInventoryWithAI,
+} from '../../services/ai/geminiService';
+
+function normalizeSearchText(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
 
 interface InventoryViewProps {
   onStartComboSale: (preselectedProductIds: string[]) => void;
@@ -58,14 +71,23 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     state,
     photos,
     selectedBoxId,
+    setSelectedBoxId,
     saveProduct,
     deleteProduct,
     applyBulkDiscount,
     uploadProductPhoto,
     setActiveTab,
+    pushToast,
   } = useInventory();
 
   const [search, setSearch] = useState('');
+  const [aiSearching, setAiSearching] = useState(false);
+  const [aiSearchResult, setAiSearchResult] = useState<{
+    queryLabel: string;
+    summary: string;
+    rankById: Map<string, number>;
+    reasonById: Map<string, string>;
+  } | null>(null);
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [publishFilter, setPublishFilter] = useState<'ALL' | 'UNPUBLISHED' | 'PUBLISHED' | 'STALE'>(
@@ -125,40 +147,138 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     return { unpublished, published, stale };
   }, [boxMap, boxProducts]);
 
+  const boxCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of state.products) {
+      map.set(p.boxId, (map.get(p.boxId) ?? 0) + 1);
+    }
+    return map;
+  }, [state.products]);
+
+  const handleRunAiSearch = async (opts?: { photoFile?: File }) => {
+    const queryText = search.trim();
+    if (!queryText && !opts?.photoFile) {
+      pushToast({
+        type: 'info',
+        title: 'Escribe una descripción o sube una foto',
+        detail: 'Ej. "algo para dolor de espalda", "regalo cocina menos de 100 bs" o foto del producto.',
+      });
+      return;
+    }
+
+    const apiKey = getSavedGeminiApiKey();
+    if (!apiKey) {
+      pushToast({
+        type: 'warning',
+        title: 'Configura tu Gemini API Key gratuita en Asistente IA',
+        detail: 'Activa la búsqueda semántica y por foto en tu base de datos.',
+      });
+      setActiveTab('ai');
+      return;
+    }
+
+    setAiSearching(true);
+    try {
+      let imageDataUrl: string | undefined;
+      if (opts?.photoFile) {
+        const compressed = await compressImageBlob(opts.photoFile, {
+          maxDimension: 720,
+          quality: 0.78,
+        });
+        imageDataUrl = compressed.dataUrl;
+      }
+
+      // Search across the currently filtered box (or all boxes if ALL)
+      const res = await searchInventoryWithAI({
+        apiKey,
+        query: queryText,
+        imageDataUrl,
+        boxes: state.boxes,
+        products: boxProducts,
+      });
+
+      const rankById = new Map<string, number>();
+      const reasonById = new Map<string, string>();
+      res.matches.forEach((m, idx) => {
+        rankById.set(m.productId, idx);
+        reasonById.set(m.productId, m.reason);
+      });
+
+      setAiSearchResult({
+        queryLabel: opts?.photoFile
+          ? queryText
+            ? `Foto + "${queryText}"`
+            : `Foto (${opts.photoFile.name})`
+          : `"${queryText}"`,
+        summary: res.summary,
+        rankById,
+        reasonById,
+      });
+
+      pushToast({
+        type: res.matches.length > 0 ? 'success' : 'info',
+        title: `✨ Búsqueda IA: ${res.matches.length} coincidencia(s)`,
+        detail: res.summary,
+      });
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'No se pudo completar la búsqueda con IA',
+        detail: err instanceof Error ? err.message : 'Intenta nuevamente.',
+      });
+    } finally {
+      setAiSearching(false);
+    }
+  };
+
   const filteredProducts = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return boxProducts.filter((p) => {
-      if (categoryFilter !== 'ALL' && p.categoria !== categoryFilter) return false;
-      if (statusFilter !== 'ALL' && p.estado !== statusFilter) return false;
-      if (publishFilter === 'UNPUBLISHED' && (p.estado !== 'Disponible' || p.publicado)) {
-        return false;
-      }
-      if (publishFilter === 'PUBLISHED' && !p.publicado) return false;
-      if (publishFilter === 'STALE') {
-        const days = getDaysInStock(boxMap.get(p.boxId)?.fechaCompra);
-        if (p.estado !== 'Disponible' || days < 30) return false;
-      }
-      if (q) {
-        const hay = `${p.codigo} ${p.nombre} ${p.especificaciones} ${p.categoria}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    }).sort((a, b) => {
-      // Show active/sellable stock first (Disponible -> Reservado -> Pago Parcial), finished items at bottom
-      const rank = (st: ProductStatus) =>
-        st === 'Disponible'
-          ? 0
-          : st === 'Reservado'
-            ? 1
-            : st === 'Entregado (Pago Parcial)'
-              ? 2
-              : st === 'Vendido (100% pagado)'
-                ? 3
-                : 4;
-      const diff = rank(a.estado) - rank(b.estado);
-      return diff !== 0 ? diff : a.codigo.localeCompare(b.codigo);
-    });
-  }, [boxMap, boxProducts, categoryFilter, publishFilter, search, statusFilter]);
+    const words = normalizeSearchText(search).trim().split(/\s+/).filter(Boolean);
+    return boxProducts
+      .filter((p) => {
+        if (categoryFilter !== 'ALL' && p.categoria !== categoryFilter) return false;
+        if (statusFilter !== 'ALL' && p.estado !== statusFilter) return false;
+        if (publishFilter === 'UNPUBLISHED' && (p.estado !== 'Disponible' || p.publicado)) {
+          return false;
+        }
+        if (publishFilter === 'PUBLISHED' && !p.publicado) return false;
+        if (publishFilter === 'STALE') {
+          const days = getDaysInStock(boxMap.get(p.boxId)?.fechaCompra);
+          if (p.estado !== 'Disponible' || days < 30) return false;
+        }
+        if (aiSearchResult) {
+          return aiSearchResult.rankById.has(p.id);
+        }
+        if (words.length > 0) {
+          const boxCode = boxMap.get(p.boxId)?.codigo ?? '';
+          const hay = normalizeSearchText(
+            `${p.codigo} ${boxCode} ${p.nombre} ${p.especificaciones} ${p.categoria}`
+          );
+          if (!words.every((w) => hay.includes(w))) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        if (aiSearchResult) {
+          return (
+            (aiSearchResult.rankById.get(a.id) ?? 999) -
+            (aiSearchResult.rankById.get(b.id) ?? 999)
+          );
+        }
+        // Show active/sellable stock first (Disponible -> Reservado -> Pago Parcial), finished items at bottom
+        const rank = (st: ProductStatus) =>
+          st === 'Disponible'
+            ? 0
+            : st === 'Reservado'
+              ? 1
+              : st === 'Entregado (Pago Parcial)'
+                ? 2
+                : st === 'Vendido (100% pagado)'
+                  ? 3
+                  : 4;
+        const diff = rank(a.estado) - rank(b.estado);
+        return diff !== 0 ? diff : a.codigo.localeCompare(b.codigo);
+      });
+  }, [aiSearchResult, boxMap, boxProducts, categoryFilter, publishFilter, search, statusFilter]);
 
   const staleFilteredIds = useMemo(
     () =>
@@ -335,22 +455,100 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
-          <div className="relative sm:col-span-5">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar por código, producto, marca o especificaciones..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm focus:border-brand-500 focus:bg-white focus:outline-none"
-            />
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+          {/* Smart Search + AI Semantic & Photo Lookup */}
+          <div className="flex items-center gap-1.5 sm:col-span-5">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  if (aiSearchResult) setAiSearchResult(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && search.trim()) {
+                    e.preventDefault();
+                    handleRunAiSearch();
+                  }
+                }}
+                placeholder="Buscar o describir (ej. 'para dolor de espalda', 'regalo <100 Bs')..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-7 text-xs focus:border-brand-500 focus:bg-white focus:outline-none sm:text-sm"
+              />
+              {(search || aiSearchResult) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch('');
+                    setAiSearchResult(null);
+                  }}
+                  title="Limpiar búsqueda"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={aiSearching}
+              onClick={() => handleRunAiSearch()}
+              title="Buscar en tu base de datos con IA usando descripción natural (sinónimos, uso, rango de Bs)"
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-2.5 py-2 text-xs font-bold text-white shadow-sm transition hover:from-violet-700 hover:to-indigo-700 disabled:opacity-60"
+            >
+              {aiSearching ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden xl:inline">Buscar IA</span>
+              <span className="xl:hidden">IA</span>
+            </button>
+
+            <label
+              title="Subir o tomar foto de un producto para buscarlo con IA en tus cajas"
+              className="inline-flex shrink-0 cursor-pointer items-center justify-center rounded-xl border border-violet-200 bg-violet-50 p-2 text-violet-700 transition hover:bg-violet-100"
+            >
+              <Camera className="h-4 w-4" />
+              <input
+                type="file"
+                accept="image/*"
+                disabled={aiSearching}
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleRunAiSearch({ photoFile: f });
+                  e.target.value = '';
+                }}
+              />
+            </label>
           </div>
+
+          {/* Direct Box Filter inside Tabla de Productos */}
+          <select
+            aria-label="Filtrar tabla por caja"
+            value={selectedBoxId}
+            onChange={(e) => {
+              setSelectedBoxId(e.target.value);
+              setCategoryFilter('ALL');
+              if (aiSearchResult) setAiSearchResult(null);
+            }}
+            className="h-9 rounded-xl border border-brand-200 bg-brand-50/50 px-2.5 text-xs font-bold text-brand-900 sm:col-span-2"
+          >
+            <option value="ALL">Todas ({state.products.length})</option>
+            {state.boxes.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.codigo} ({boxCounts.get(b.id) ?? 0})
+              </option>
+            ))}
+          </select>
 
           <select
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 sm:col-span-4"
+            className="h-9 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 sm:col-span-3"
           >
             <option value="ALL">Todas las categorías ({categories.length})</option>
             {categories.map((c) => (
@@ -363,7 +561,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 sm:col-span-3"
+            className="h-9 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 sm:col-span-2"
           >
             <option value="ALL">Todos los estados</option>
             {PRODUCT_STATUSES.map((s) => (
@@ -373,6 +571,29 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             ))}
           </select>
         </div>
+
+        {/* Active AI Search Result Banner */}
+        {aiSearchResult && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-violet-200 bg-violet-50/80 px-3.5 py-2 text-xs text-violet-950">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 shrink-0 text-violet-600" />
+              <div>
+                <span className="font-bold">
+                  Búsqueda IA ({filteredProducts.length} resultado
+                  {filteredProducts.length === 1 ? '' : 's'}) para {aiSearchResult.queryLabel}:
+                </span>{' '}
+                <span className="text-violet-800">{aiSearchResult.summary}</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAiSearchResult(null)}
+              className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-violet-800 ring-1 ring-violet-200 hover:bg-violet-100"
+            >
+              <X className="h-3 w-3" /> Quitar filtro IA
+            </button>
+          </div>
+        )}
 
         {/* Publication & Stale Stock (+30d) Filter Strip */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
@@ -448,7 +669,22 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         <div className="space-y-3">
           {filteredProducts.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center text-sm text-slate-500">
-              No se encontraron productos con estos filtros.
+              <p>No se encontraron productos con estos filtros.</p>
+              {search.trim().length >= 2 && !aiSearchResult && (
+                <button
+                  type="button"
+                  disabled={aiSearching}
+                  onClick={() => handleRunAiSearch()}
+                  className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:from-violet-700 hover:to-indigo-700"
+                >
+                  {aiSearching ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                  Buscar "{search.trim()}" con IA en mi base de datos
+                </button>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -529,6 +765,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         <p className="mt-1 line-clamp-2 text-sm font-bold leading-snug text-slate-900">
                           {p.nombre}
                         </p>
+                        {aiSearchResult?.reasonById.get(p.id) && (
+                          <p className="mt-1 inline-flex items-center gap-1 rounded-md bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-800 ring-1 ring-violet-200">
+                            <Sparkles className="h-2.5 w-2.5 shrink-0" />
+                            {aiSearchResult.reasonById.get(p.id)}
+                          </p>
+                        )}
                         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-slate-500">
                           <span>
                             {p.categoria} • Cant: {p.cantidad}
@@ -809,7 +1051,22 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               {filteredProducts.length === 0 ? (
                 <tr>
                   <td colSpan={15} className="px-6 py-12 text-center text-sm text-slate-500">
-                    No se encontraron productos con estos filtros.
+                    <p>No se encontraron productos con estos filtros.</p>
+                    {search.trim().length >= 2 && !aiSearchResult && (
+                      <button
+                        type="button"
+                        disabled={aiSearching}
+                        onClick={() => handleRunAiSearch()}
+                        className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:from-violet-700 hover:to-indigo-700"
+                      >
+                        {aiSearching ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5" />
+                        )}
+                        Buscar "{search.trim()}" con IA en mi base de datos
+                      </button>
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -931,6 +1188,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       {/* 3. Producto / Modelo */}
                       <td className="px-3 py-2.5">
                         <p className="font-semibold text-slate-900 leading-snug">{p.nombre}</p>
+                        {aiSearchResult?.reasonById.get(p.id) && (
+                          <p className="mt-1 inline-flex items-center gap-1 rounded-md bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-800 ring-1 ring-violet-200">
+                            <Sparkles className="h-2.5 w-2.5 shrink-0" />
+                            {aiSearchResult.reasonById.get(p.id)}
+                          </p>
+                        )}
                         <div className="mt-1 flex flex-wrap items-center gap-1">
                           {p.rotacionTier && (
                             <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">

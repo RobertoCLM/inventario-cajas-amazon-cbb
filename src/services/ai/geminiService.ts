@@ -608,3 +608,110 @@ ${contextText}`;
     contents,
   });
 }
+
+export interface AiCatalogMatch {
+  productId: string;
+  reason: string;
+}
+
+export interface AiCatalogSearchResult {
+  summary: string;
+  matches: AiCatalogMatch[];
+}
+
+/**
+ * 4. Semantic & Visual AI Catalog Search directly over the user's own inventory database.
+ * Supports natural Spanish descriptions ("algo para dolor de espalda", "regalo cocina < 100 Bs")
+ * AND/OR matching a snapped/uploaded photo against the user's products across boxes.
+ */
+export async function searchInventoryWithAI(params: {
+  apiKey: string;
+  query: string;
+  imageDataUrl?: string;
+  boxes: Box[];
+  products: Product[];
+}): Promise<AiCatalogSearchResult> {
+  const { apiKey, query, imageDataUrl, boxes, products } = params;
+  const boxMap = new Map(boxes.map((b) => [b.id, b.codigo]));
+
+  const catalogLines = products
+    .map((p) => {
+      const boxCode = boxMap.get(p.boxId) ?? '';
+      const specs = (p.especificaciones || '').replace(/\s+/g, ' ').slice(0, 85);
+      return `${p.id} | [${boxCode}] ${p.codigo} | ${p.nombre} | ${specs} | Cat:${p.categoria} | ${p.estado} | ${p.precioFinal}Bs`;
+    })
+    .join('\n');
+
+  const parts: GeminiPart[] = [];
+  const prompt = `Eres un buscador inteligente de inventario para un negocio de cajas de liquidación de Amazon en Cochabamba, Bolivia (moneda Bs).
+Busca EXCLUSIVAMENTE dentro de la base de datos de productos listada abajo.
+
+${query.trim() ? `CONSULTA / DESCRIPCIÓN DEL USUARIO: "${query.trim()}"` : 'El usuario subió una foto para identificar qué producto de su inventario coincide.'}
+${imageDataUrl ? 'Se adjunta una FOTO del producto a identificar/buscar dentro del inventario.' : ''}
+
+BASE DE DATOS DE PRODUCTOS (formato: ID | [CAJA] CODIGO | NOMBRE | ESPECIFICACIONES | CATEGORIA | ESTADO | PRECIO):
+${catalogLines}
+
+Devuelve ÚNICAMENTE un JSON válido con esta estructura exacta:
+{
+  "summary": "Resumen breve en español (máx 110 caracteres) de lo encontrado",
+  "matches": [
+    {
+      "productId": "ID exacto de la primera columna",
+      "reason": "Motivo muy corto (máx 65 caracteres) de por qué coincide"
+    }
+  ]
+}
+
+Reglas:
+- Devuelve hasta 12 mejores coincidencias ordenadas de mayor a menor relevancia.
+- Entiende sinónimos, español/inglés, uso del producto (ej. "cañerías" = tuberías, "dolor de espalda" = masaje/almohadilla térmica), y filtros de precio (ej. "menos de 100 bs").
+- Si hay foto, identifica el objeto de la foto y emparéjalo con los productos reales más parecidos del catálogo.
+- Usa SOLO productId exactos que existan en la lista. Si no hay coincidencias reales, devuelve "matches": [].
+- Responde SOLO con el JSON.`;
+
+  parts.push({ text: prompt });
+
+  if (imageDataUrl) {
+    const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if (match) {
+      parts.push({
+        inline_data: {
+          mime_type: match[1],
+          data: match[2],
+        },
+      });
+    }
+  }
+
+  const rawText = await callGeminiApi({
+    apiKey,
+    expectJson: true,
+    contents: [{ role: 'user', parts }],
+  });
+
+  const cleaned = rawText
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  const parsed = JSON.parse(cleaned) as Partial<AiCatalogSearchResult>;
+  const validIds = new Set(products.map((p) => p.id));
+  const matches: AiCatalogMatch[] = (parsed.matches ?? [])
+    .filter((m) => m && typeof m.productId === 'string' && validIds.has(m.productId))
+    .map((m) => ({
+      productId: m.productId,
+      reason: String(m.reason || 'Coincidencia IA').trim(),
+    }));
+
+  return {
+    summary: String(
+      parsed.summary ||
+        (matches.length > 0
+          ? `Se encontraron ${matches.length} coincidencia(s) en tu inventario.`
+          : 'No se encontraron productos similares en esta caja.')
+    ).trim(),
+    matches,
+  };
+}
