@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Calendar, CreditCard, Loader2, Sparkles, Users, X } from 'lucide-react';
 import { PaymentMethod, Sale } from '../../types/inventory';
 import { useInventory } from '../../context/InventoryContext';
@@ -16,11 +16,27 @@ interface AddPaymentModalProps {
 
 export const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ sale, onClose }) => {
   const {
+    state,
     addPaymentToSale,
     savePaymentReceiptPhoto,
     pushToast,
     getDefaultCollectorName,
   } = useInventory();
+
+  const collectorChips = useMemo(() => {
+    const set = new Map<string, string>();
+    for (const d of [getDefaultCollectorName(), 'Roberto', 'Goldien']) {
+      const clean = d.trim();
+      if (clean && !set.has(clean.toLowerCase())) set.set(clean.toLowerCase(), clean);
+    }
+    for (const s of state.sales) {
+      for (const a of s.abonos) {
+        const clean = (a.cobradoPor || '').trim();
+        if (clean && !set.has(clean.toLowerCase())) set.set(clean.toLowerCase(), clean);
+      }
+    }
+    return Array.from(set.values()).slice(0, 5);
+  }, [getDefaultCollectorName, state.sales]);
   const [fecha, setFecha] = useState(() => new Date().toISOString().slice(0, 10));
   const [horaPago, setHoraPago] = useState('');
   const [montoBs, setMontoBs] = useState(0);
@@ -302,6 +318,24 @@ export const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ sale, onClose 
                 placeholder="Ej. Roberto / Goldien"
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold"
               />
+              {collectorChips.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {collectorChips.map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => setCobradoPor(chip)}
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
+                        cobradoPor.trim().toLowerCase() === chip.toLowerCase()
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-indigo-50'
+                      }`}
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">

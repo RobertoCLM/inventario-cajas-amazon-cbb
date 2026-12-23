@@ -31,14 +31,22 @@ const AppShell: React.FC = () => {
   const [saleModalOpen, setSaleModalOpen] = useState(false);
   const [bulkUnpackOpen, setBulkUnpackOpen] = useState(false);
   const [preselectedSaleItems, setPreselectedSaleItems] = useState<string[]>([]);
+  const [preselectedClient, setPreselectedClient] = useState<{
+    cliente: string;
+    telefono: string;
+  } | null>(null);
   const [openNewProductNonce, setOpenNewProductNonce] = useState(0);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, [activeTab, catalogMode]);
 
-  const handleOpenSaleModal = (productIds: string[] = []) => {
+  const handleOpenSaleModal = (
+    productIds: string[] = [],
+    clientPrefill: { cliente: string; telefono: string } | null = null
+  ) => {
     setPreselectedSaleItems(productIds);
+    setPreselectedClient(clientPrefill);
     setSaleModalOpen(true);
   };
 
@@ -89,7 +97,11 @@ const AppShell: React.FC = () => {
                 />
               )}
               {activeTab === 'sales' && (
-                <SalesView onOpenNewSale={() => handleOpenSaleModal([])} />
+                <SalesView
+                  onOpenNewSale={(clientPrefill) =>
+                    handleOpenSaleModal([], clientPrefill ?? null)
+                  }
+                />
               )}
               {activeTab === 'boxes' && <BoxesView />}
               {activeTab === 'import_export' && <ImportExportView />}
@@ -111,6 +123,7 @@ const AppShell: React.FC = () => {
       <CreateSaleModal
         open={saleModalOpen}
         initialProductIds={preselectedSaleItems}
+        initialClient={preselectedClient}
         onClose={() => setSaleModalOpen(false)}
       />
 

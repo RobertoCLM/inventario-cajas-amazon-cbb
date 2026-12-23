@@ -39,10 +39,14 @@ export async function generateSaleReceiptPng(sale: Sale): Promise<{
   const padX = 44;
   const contentW = W - padX * 2;
 
-  // Estimate height cleanly
+  // Compute exact dynamic height so Totals Box and Footer NEVER overlap (even with 10+ payments)
   const itemRowsCount = isLote ? 1 : Math.max(1, sale.items.length);
   const abonoRowsCount = Math.max(1, sortedAbonos.length);
-  const H = 420 + itemRowsCount * 46 + abonoRowsCount * 38 + (sale.notas ? 56 : 0);
+  const H =
+    515 +
+    itemRowsCount * 42 +
+    abonoRowsCount * 34 +
+    (sale.notas ? 36 : 0);
 
   const canvas = document.createElement('canvas');
   canvas.width = W;
@@ -261,7 +265,7 @@ export async function generateSaleReceiptPng(sale: Sale): Promise<{
     ctx.fillText(col.val, cx, y + 60);
   });
 
-  y += 106;
+  y += 108;
   if (sale.notas) {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#475569';
@@ -270,14 +274,14 @@ export async function generateSaleReceiptPng(sale: Sale): Promise<{
     y += 28;
   }
 
-  // Footer
+  // Footer (always positioned cleanly below totals & notes)
   ctx.textAlign = 'center';
   ctx.fillStyle = '#94a3b8';
   ctx.font = '500 12px Inter, system-ui, sans-serif';
   ctx.fillText(
     'Gracias por tu preferencia — Cajas Amazon CBB • Cochabamba, Bolivia',
     W / 2,
-    H - 18
+    Math.max(y + 14, H - 20)
   );
 
   const dataUrl = canvas.toDataURL('image/png');

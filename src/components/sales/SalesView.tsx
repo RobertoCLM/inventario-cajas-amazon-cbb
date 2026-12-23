@@ -32,7 +32,7 @@ import { PaymentQrModal } from './PaymentQrModal';
 import { PaymentQrReceiptModal } from './PaymentQrReceiptModal';
 
 interface SalesViewProps {
-  onOpenNewSale: () => void;
+  onOpenNewSale: (clientPrefill?: { cliente: string; telefono: string }) => void;
 }
 
 const PAY_STATUS_BADGE: Record<SalePaymentStatus, string> = {
@@ -90,6 +90,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
 
   const [subTab, setSubTab] = useState<'operaciones' | 'clientes' | 'arqueo'>('operaciones');
   const [paymentFilter, setPaymentFilter] = useState<'ALL' | SalePaymentStatus>('ALL');
+  const [clientFilter, setClientFilter] = useState<string | null>(null);
   const [expandedSaleId, setExpandedSaleId] = useState<string | null>(null);
   const [paymentTargetSale, setPaymentTargetSale] = useState<Sale | null>(null);
   const [editingSale, setEditingSale] = useState<Sale | null>(null);
@@ -142,15 +143,23 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
         if (!matchesItemBox && !matchesLoteBox) return false;
       }
       if (paymentFilter !== 'ALL' && s.estadoPago !== paymentFilter) return false;
+      if (clientFilter && s.cliente.trim().toLowerCase() !== clientFilter.toLowerCase()) {
+        return false;
+      }
       return true;
     });
-  }, [paymentFilter, selectedBoxId, state.sales]);
+  }, [clientFilter, paymentFilter, selectedBoxId, state.sales]);
 
   const metrics = useMemo(() => {
     const totalVendido = round2(filteredSales.reduce((acc, s) => acc + s.totalVenta, 0));
     const totalPagado = round2(filteredSales.reduce((acc, s) => acc + s.totalPagado, 0));
     const saldoPendiente = round2(filteredSales.reduce((acc, s) => acc + s.saldoPendiente, 0));
-    return { totalVendido, totalPagado, saldoPendiente };
+    const uniqueDebtors = new Set(
+      filteredSales
+        .filter((s) => s.saldoPendiente > 0)
+        .map((s) => s.cliente.trim().toLowerCase() || s.id)
+    ).size;
+    return { totalVendido, totalPagado, saldoPendiente, uniqueDebtors };
   }, [filteredSales]);
 
   // Mini-CRM Clients Aggregation
@@ -225,10 +234,11 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
 
     for (const s of state.sales) {
       for (const ab of s.abonos) {
-        const who = ab.cobradoPor?.trim() || 'Principal';
+        const rawWho = ab.cobradoPor?.trim() || 'Principal';
+        const key = rawWho.toLowerCase();
         byMethod[ab.metodo] = round2((byMethod[ab.metodo] ?? 0) + ab.montoBs);
-        const row = byCollector.get(who) ?? {
-          usuario: who,
+        const row = byCollector.get(key) ?? {
+          usuario: rawWho.charAt(0).toUpperCase() + rawWho.slice(1),
           Efectivo: 0,
           QR: 0,
           Transferencia: 0,
@@ -238,7 +248,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
         row[ab.metodo] = round2(row[ab.metodo] + ab.montoBs);
         row.total = round2(row.total + ab.montoBs);
         row.pagosCount += 1;
-        byCollector.set(who, row);
+        byCollector.set(key, row);
       }
     }
 
@@ -272,7 +282,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
             Mi QR de Cobro
           </button>
           <button
-            onClick={onOpenNewSale}
+            onClick={() => onOpenNewSale()}
             className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl bg-brand-600 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-brand-700"
           >
             <Plus className="h-4 w-4" />
@@ -282,19 +292,19 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
       </div>
 
       {/* Sub-view Switcher: Operaciones | Clientes (CRM) | Arqueo de Caja */}
-      <div className="inline-flex flex-wrap items-center rounded-xl border border-slate-200 bg-slate-100 p-1">
+      <div className="inline-flex max-w-full items-center overflow-x-auto rounded-xl border border-slate-200 bg-slate-100 p-1">
         {(
           [
             ['operaciones', `Operaciones (${state.sales.length})`],
             ['clientes', `Clientes (${clientProfiles.length})`],
-            ['arqueo', 'Arqueo de Caja (2 Usuarios)'],
+            ['arqueo', 'Arqueo de Caja'],
           ] as const
         ).map(([id, label]) => (
           <button
             key={id}
             type="button"
             onClick={() => setSubTab(id)}
-            className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+            className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition sm:px-3 sm:text-xs ${
               subTab === id
                 ? 'bg-white text-slate-900 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
@@ -305,40 +315,47 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
         ))}
       </div>
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-semibold uppercase text-slate-500">
-            <span>Total en Ventas y Lotes</span>
-            <ShoppingBag className="h-4 w-4 text-brand-600" />
+      {/* KPI Strip — compact 3-col on mobile so sales appear above the fold */}
+      <div className="grid grid-cols-3 gap-2 sm:gap-4">
+        <div className="rounded-2xl border border-slate-200 bg-white p-2.5 shadow-sm sm:p-4">
+          <div className="flex items-center justify-between text-[10px] font-semibold uppercase text-slate-500 sm:text-xs">
+            <span className="truncate">Total Ventas</span>
+            <ShoppingBag className="hidden h-4 w-4 shrink-0 text-brand-600 sm:block" />
           </div>
-          <p className="mt-2 text-2xl font-extrabold text-slate-900">
-            {formatBs(metrics.totalVendido)}
+          <p className="mt-1 text-sm font-extrabold text-slate-900 sm:mt-2 sm:text-2xl">
+            <span className="sm:hidden">{formatBsCompact(metrics.totalVendido)}</span>
+            <span className="hidden sm:inline">{formatBs(metrics.totalVendido)}</span>
           </p>
-          <p className="mt-1 text-[11px] text-slate-500">{filteredSales.length} operaciones</p>
+          <p className="mt-0.5 text-[10px] text-slate-500 sm:mt-1 sm:text-[11px]">
+            {filteredSales.length} op.
+          </p>
         </div>
 
-        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-semibold uppercase text-emerald-700">
-            <span>Total Pagado (Abonos Cobrados)</span>
-            <Wallet className="h-4 w-4 text-emerald-600" />
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-2.5 shadow-sm sm:p-4">
+          <div className="flex items-center justify-between text-[10px] font-semibold uppercase text-emerald-700 sm:text-xs">
+            <span className="truncate">Cobrado</span>
+            <Wallet className="hidden h-4 w-4 shrink-0 text-emerald-600 sm:block" />
           </div>
-          <p className="mt-2 text-2xl font-extrabold text-emerald-800">
-            {formatBs(metrics.totalPagado)}
+          <p className="mt-1 text-sm font-extrabold text-emerald-800 sm:mt-2 sm:text-2xl">
+            <span className="sm:hidden">{formatBsCompact(metrics.totalPagado)}</span>
+            <span className="hidden sm:inline">{formatBs(metrics.totalPagado)}</span>
           </p>
-          <p className="mt-1 text-[11px] text-emerald-700/80">Efectivo, QR y Transferencia</p>
+          <p className="mt-0.5 truncate text-[10px] text-emerald-700/80 sm:mt-1 sm:text-[11px]">
+            Efectivo/QR/Tr.
+          </p>
         </div>
 
-        <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-4 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-semibold uppercase text-amber-800">
-            <span>Por Cobrar en la Calle (Saldos)</span>
-            <Coins className="h-4 w-4 text-amber-600" />
+        <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-2.5 shadow-sm sm:p-4">
+          <div className="flex items-center justify-between text-[10px] font-semibold uppercase text-amber-800 sm:text-xs">
+            <span className="truncate">Por Cobrar</span>
+            <Coins className="hidden h-4 w-4 shrink-0 text-amber-600 sm:block" />
           </div>
-          <p className="mt-2 text-2xl font-extrabold text-amber-900">
-            {formatBs(metrics.saldoPendiente)}
+          <p className="mt-1 text-sm font-extrabold text-amber-900 sm:mt-2 sm:text-2xl">
+            <span className="sm:hidden">{formatBsCompact(metrics.saldoPendiente)}</span>
+            <span className="hidden sm:inline">{formatBs(metrics.saldoPendiente)}</span>
           </p>
-          <p className="mt-1 text-[11px] text-amber-800/80">
-            {filteredSales.filter((s) => s.saldoPendiente > 0).length} clientes con saldo activo
+          <p className="mt-0.5 truncate text-[10px] text-amber-800/80 sm:mt-1 sm:text-[11px]">
+            {metrics.uniqueDebtors} cliente{metrics.uniqueDebtors === 1 ? '' : 's'}
           </p>
         </div>
       </div>
@@ -426,15 +443,38 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                       </div>
                     </div>
 
-                    <div className="mt-3 flex items-center justify-end gap-1.5 border-t border-slate-100 pt-2.5">
-                      <a
-                        href={waUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-100 pt-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setClientFilter(c.nombre);
+                          setPaymentFilter('ALL');
+                          setSubTab('operaciones');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
                       >
-                        <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
-                      </a>
+                        <ShoppingBag className="h-3.5 w-3.5 text-brand-600" />
+                        Ver compras ({c.comprasCount})
+                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenNewSale({ cliente: c.nombre, telefono: c.telefono })
+                          }
+                          className="inline-flex items-center gap-1 rounded-xl bg-brand-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-brand-700"
+                        >
+                          <Plus className="h-3.5 w-3.5" /> Venta
+                        </button>
+                        <a
+                          href={waUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
+                        </a>
+                      </div>
                     </div>
                   </div>
                 );
@@ -482,95 +522,464 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                 Aún no hay pagos registrados para arquear.
               </p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase text-slate-500">
-                      <th className="px-5 py-3">Cobrado por</th>
-                      <th className="px-4 py-3 text-center">Cant. Pagos</th>
-                      <th className="px-4 py-3 text-right">Efectivo</th>
-                      <th className="px-4 py-3 text-right">QR</th>
-                      <th className="px-4 py-3 text-right">Transferencia</th>
-                      <th className="px-5 py-3 text-right">Total Cobrado</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {arqueo.collectors.map((row) => (
-                      <tr key={row.usuario} className="hover:bg-slate-50">
-                        <td className="px-5 py-3 font-bold text-slate-900">{row.usuario}</td>
-                        <td className="px-4 py-3 text-center text-slate-600">{row.pagosCount}</td>
-                        <td className="px-4 py-3 text-right font-semibold text-emerald-700">
-                          {formatBs(row.Efectivo)}
-                        </td>
-                        <td className="px-4 py-3 text-right font-semibold text-brand-700">
-                          {formatBs(row.QR)}
-                        </td>
-                        <td className="px-4 py-3 text-right font-semibold text-indigo-700">
-                          {formatBs(row.Transferencia)}
-                        </td>
-                        <td className="px-5 py-3 text-right font-extrabold text-slate-900">
+              <>
+                {/* Mobile Arqueo Cards (zero horizontal overflow) */}
+                <div className="divide-y divide-slate-100 sm:hidden">
+                  {arqueo.collectors.map((row) => (
+                    <div key={row.usuario} className="space-y-2 p-4">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <p className="text-sm font-extrabold text-slate-900">{row.usuario}</p>
+                          <p className="text-[11px] text-slate-500">
+                            {row.pagosCount} pago{row.pagosCount === 1 ? '' : 's'} cobrado
+                            {row.pagosCount === 1 ? '' : 's'}
+                          </p>
+                        </div>
+                        <span className="text-base font-extrabold text-slate-900">
                           {formatBs(row.total)}
-                        </td>
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-50 p-2 text-center text-[11px]">
+                        <div>
+                          <span className="block text-[9px] uppercase text-emerald-700">Efectivo</span>
+                          <strong className="text-emerald-800">{formatBsCompact(row.Efectivo)}</strong>
+                        </div>
+                        <div>
+                          <span className="block text-[9px] uppercase text-brand-700">QR</span>
+                          <strong className="text-brand-800">{formatBsCompact(row.QR)}</strong>
+                        </div>
+                        <div>
+                          <span className="block text-[9px] uppercase text-indigo-700">Transf.</span>
+                          <strong className="text-indigo-800">
+                            {formatBsCompact(row.Transferencia)}
+                          </strong>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Desktop Arqueo Table */}
+                <div className="hidden overflow-x-auto sm:block">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase text-slate-500">
+                        <th className="px-5 py-3">Cobrado por</th>
+                        <th className="px-4 py-3 text-center">Cant. Pagos</th>
+                        <th className="px-4 py-3 text-right">Efectivo</th>
+                        <th className="px-4 py-3 text-right">QR</th>
+                        <th className="px-4 py-3 text-right">Transferencia</th>
+                        <th className="px-5 py-3 text-right">Total Cobrado</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {arqueo.collectors.map((row) => (
+                        <tr key={row.usuario} className="hover:bg-slate-50">
+                          <td className="px-5 py-3 font-bold text-slate-900">{row.usuario}</td>
+                          <td className="px-4 py-3 text-center text-slate-600">{row.pagosCount}</td>
+                          <td className="px-4 py-3 text-right font-semibold text-emerald-700">
+                            {formatBs(row.Efectivo)}
+                          </td>
+                          <td className="px-4 py-3 text-right font-semibold text-brand-700">
+                            {formatBs(row.QR)}
+                          </td>
+                          <td className="px-4 py-3 text-right font-semibold text-indigo-700">
+                            {formatBs(row.Transferencia)}
+                          </td>
+                          <td className="px-5 py-3 text-right font-extrabold text-slate-900">
+                            {formatBs(row.total)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </div>
         </div>
       ) : (
       <>
-      {/* Minimalist Segmented Filter Bar */}
-      <div className="inline-flex max-w-full items-center rounded-xl border border-slate-200/90 bg-slate-100/80 p-1">
-        {(['ALL', 'Pago Parcial', 'Sin Abonos', 'Pagado 100%'] as const).map((st) => (
-          <button
-            key={st}
-            onClick={() => setPaymentFilter(st)}
-            className={`whitespace-nowrap rounded-lg px-2 py-1.5 text-[11px] font-semibold transition sm:px-3 sm:text-xs ${
-              paymentFilter === st
-                ? 'bg-white text-slate-900 shadow-sm'
-                : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            {st === 'ALL' ? 'Todas' : st}
-          </button>
-        ))}
+      {/* Minimalist Segmented Filter Bar + Active Client Filter Pill */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex max-w-full items-center overflow-x-auto rounded-xl border border-slate-200/90 bg-slate-100/80 p-1">
+          {(['ALL', 'Pago Parcial', 'Sin Abonos', 'Pagado 100%'] as const).map((st) => (
+            <button
+              key={st}
+              onClick={() => setPaymentFilter(st)}
+              className={`whitespace-nowrap rounded-lg px-2 py-1.5 text-[11px] font-semibold transition sm:px-3 sm:text-xs ${
+                paymentFilter === st
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              {st === 'ALL' ? 'Todas' : st}
+            </button>
+          ))}
+        </div>
+
+        {clientFilter && (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-3 py-1 text-xs font-bold text-brand-800 ring-1 ring-brand-200">
+            Cliente: {clientFilter}
+            <button
+              type="button"
+              onClick={() => setClientFilter(null)}
+              className="rounded-full p-0.5 hover:bg-brand-200/60"
+              title="Quitar filtro de cliente"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </span>
+        )}
       </div>
 
-      {/* Sales Table */}
+      {/* Sales Cards (Mobile) & Compact Table (Desktop) */}
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         {filteredSales.length === 0 ? (
           <div className="px-6 py-14 text-center">
             <ShoppingBag className="mx-auto h-10 w-10 text-slate-300" />
             <h3 className="mt-3 text-sm font-bold text-slate-800">
-              Aún no hay ventas ni lotes para clientes registrados
+              {clientFilter
+                ? `No hay operaciones para "${clientFilter}" con este filtro`
+                : 'Aún no hay ventas ni lotes para clientes registrados'}
             </h3>
             <p className="mx-auto mt-1 max-w-md text-xs text-slate-500">
               Puedes vender artículos específicos en combo o crear un <strong>Lote para Cliente</strong> sin SKU específico y llevar el control de 5 o más pagos parciales con fechas.
             </p>
             <button
-              onClick={onOpenNewSale}
+              onClick={() => onOpenNewSale()}
               className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-xs font-bold text-white hover:bg-brand-700"
             >
               <Plus className="h-4 w-4" /> Registrar Venta o Lote Cliente
             </button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[1040px] border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                  <th className="px-4 py-3">ID / Fecha</th>
-                  <th className="px-4 py-3">Cliente</th>
-                  <th className="px-4 py-3">Ítems o Lote</th>
-                  <th className="px-3 py-3 text-right">Total</th>
-                  <th className="px-3 py-3 text-right">Pagado</th>
-                  <th className="px-3 py-3 text-right">Saldo</th>
-                  <th className="px-3 py-3">Estado y Próx. Cobro</th>
-                  <th className="px-4 py-3 text-right">Acciones</th>
-                </tr>
-              </thead>
+          <>
+            {/* Mobile-first Cards View (zero horizontal scroll on phones!) */}
+            <div className="divide-y divide-slate-200/80 md:hidden">
+              {filteredSales.map((sale) => {
+                const isExpanded = expandedSaleId === sale.id;
+                const isLoteLibre = sale.tipoVenta === 'lote_libre' || sale.items.length === 0;
+                const loteBox = sale.boxId ? boxMap.get(sale.boxId) : undefined;
+                const dueBadge = getDueBadge(sale.fechaProximoPago, sale.saldoPendiente);
+                const paidPct =
+                  sale.totalVenta > 0
+                    ? Math.min(100, Math.round((sale.totalPagado / sale.totalVenta) * 100))
+                    : 0;
+                const sortedAbonos = [...sale.abonos].sort((a, b) =>
+                  a.fecha.localeCompare(b.fecha)
+                );
+                let runningPaid = 0;
+                const abonosWithBalance = sortedAbonos.map((ab, idx) => {
+                  runningPaid = round2(runningPaid + ab.montoBs);
+                  return {
+                    ...ab,
+                    numero: idx + 1,
+                    saldoDespues: round2(Math.max(0, sale.totalVenta - runningPaid)),
+                  };
+                });
+
+                return (
+                  <div key={sale.id} className="space-y-3 p-3.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-xs font-bold text-slate-900">
+                            {sale.id}
+                          </span>
+                          <span className="text-[11px] text-slate-400">• {sale.fecha}</span>
+                        </div>
+                        <p className="mt-0.5 truncate text-sm font-extrabold text-slate-900">
+                          {sale.cliente}
+                        </p>
+                        {sale.telefono && (
+                          <p className="text-[11px] text-slate-500">{sale.telefono}</p>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold ${PAY_STATUS_BADGE[sale.estadoPago]}`}
+                        >
+                          {sale.estadoPago}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => toggleSaleDelivered(sale.id, !sale.entregado)}
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold ${
+                            sale.entregado
+                              ? 'bg-sky-50 text-sky-700'
+                              : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
+                          }`}
+                        >
+                          <Truck className="h-3 w-3" />
+                          {sale.entregado ? 'Entregado' : 'Reservado'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Items / Lote summary */}
+                    <div className="rounded-xl bg-slate-50 px-2.5 py-2 text-xs">
+                      {isLoteLibre ? (
+                        <div>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="inline-flex items-center gap-1 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800">
+                              <Boxes className="h-3 w-3" /> Lote Cliente
+                            </span>
+                            {loteBox && (
+                              <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-600 ring-1 ring-slate-200">
+                                {loteBox.codigo}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1 font-semibold text-slate-800">
+                            {sale.loteDescripcion || 'Lote surtido'}
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap gap-1">
+                          {sale.items.map((it) => (
+                            <span
+                              key={it.productId}
+                              className="inline-flex max-w-full items-center gap-1 rounded bg-white px-1.5 py-0.5 text-[11px] text-slate-700 ring-1 ring-slate-200"
+                            >
+                              <span className="font-mono font-bold">{it.codigo}</span>
+                              <span className="truncate">{it.nombre}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {dueBadge && (
+                        <span
+                          className={`mt-1.5 inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold ${dueBadge.className}`}
+                        >
+                          <Calendar className="h-3 w-3" /> {dueBadge.label}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Financial Strip */}
+                    <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-100 bg-white p-2 text-center text-xs">
+                      <div>
+                        <span className="block text-[9px] uppercase text-slate-400">Total</span>
+                        <strong className="text-slate-900">{formatBs(sale.totalVenta)}</strong>
+                      </div>
+                      <div>
+                        <span className="block text-[9px] uppercase text-emerald-700">
+                          Pagado ({paidPct}%)
+                        </span>
+                        <strong className="text-emerald-700">{formatBs(sale.totalPagado)}</strong>
+                      </div>
+                      <div>
+                        <span className="block text-[9px] uppercase text-amber-700">Saldo</span>
+                        <strong
+                          className={
+                            sale.saldoPendiente > 0 ? 'text-amber-700' : 'text-slate-400'
+                          }
+                        >
+                          {formatBs(sale.saldoPendiente)}
+                        </strong>
+                      </div>
+                    </div>
+
+                    {/* Progress bar */}
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                      <div
+                        className="h-full rounded-full bg-emerald-500 transition-all"
+                        style={{ width: `${paidPct}%` }}
+                      />
+                    </div>
+
+                    {/* Action Bar */}
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="inline-flex items-center gap-1.5">
+                        {sale.saldoPendiente > 0 && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setPaymentTargetSale(sale)}
+                              className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
+                            >
+                              <CreditCard className="h-3.5 w-3.5" /> Abonar
+                            </button>
+                            <a
+                              href={buildWhatsAppReminderUrl(sale)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center rounded-xl border border-emerald-200 bg-emerald-50 p-1.5 text-emerald-700"
+                              title="WhatsApp"
+                            >
+                              <MessageCircle className="h-4 w-4" />
+                            </a>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setExpandedSaleId(isExpanded ? null : sale.id)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700"
+                        >
+                          Pagos ({sale.abonos.length})
+                          {isExpanded ? (
+                            <ChevronUp className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="inline-flex items-center divide-x divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+                        <button
+                          type="button"
+                          onClick={() => setReceiptSale(sale)}
+                          className="p-2 text-slate-600 hover:bg-white hover:text-amber-600"
+                          title="Recibo PNG/PDF"
+                        >
+                          <Receipt className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingSale(sale)}
+                          className="p-2 text-slate-600 hover:bg-white hover:text-brand-600"
+                          title="Editar"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                `¿Eliminar ${sale.id}?${isLoteLibre ? '' : ' Sus productos volverán a "Disponible".'}`
+                              )
+                            ) {
+                              deleteSale(sale.id);
+                            }
+                          }}
+                          className="p-2 text-rose-500 hover:bg-rose-50"
+                          title="Eliminar"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Mobile Expanded Payments with interactive QR IA button */}
+                    {isExpanded && (
+                      <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/80 p-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-bold uppercase text-slate-600">
+                            Pagos ({abonosWithBalance.length})
+                          </span>
+                          {sale.saldoPendiente > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setPaymentTargetSale(sale)}
+                              className="rounded-lg bg-emerald-600 px-2 py-1 text-[10px] font-bold text-white"
+                            >
+                              + Pago #{sale.abonos.length + 1}
+                            </button>
+                          )}
+                        </div>
+                        {abonosWithBalance.length === 0 ? (
+                          <p className="text-xs text-slate-400">Sin pagos registrados.</p>
+                        ) : (
+                          <div className="space-y-2">
+                            {abonosWithBalance.map((ab) => (
+                              <div
+                                key={ab.id}
+                                className="flex items-start justify-between gap-2 rounded-lg border border-slate-200 bg-white p-2.5 text-xs"
+                              >
+                                <div className="min-w-0 space-y-1">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-mono font-bold text-slate-400">
+                                      #{ab.numero}
+                                    </span>
+                                    <span className="font-semibold text-slate-800">
+                                      {ab.fecha}
+                                      {ab.horaPago ? ` ${ab.horaPago}` : ''}
+                                    </span>
+                                    {ab.metodo === 'QR' || ab.metodo === 'Transferencia' ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => setQrReceiptTarget({ sale, payment: ab })}
+                                        className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                          ab.comprobantePhotoKey || ab.pagadorNombre
+                                            ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                                            : 'bg-violet-50 text-violet-700 ring-1 ring-violet-200'
+                                        }`}
+                                      >
+                                        {ab.comprobantePhotoKey || ab.pagadorNombre ? (
+                                          <CheckCircle2 className="h-3 w-3" />
+                                        ) : (
+                                          <Sparkles className="h-3 w-3" />
+                                        )}
+                                        {ab.metodo}
+                                      </button>
+                                    ) : (
+                                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                                        {ab.metodo}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-[11px] text-slate-600">{ab.nota || '—'}</p>
+                                  <div className="flex flex-wrap gap-x-2 text-[10px]">
+                                    {ab.cobradoPor && (
+                                      <span className="font-semibold text-indigo-600">
+                                        Cobró: {ab.cobradoPor}
+                                      </span>
+                                    )}
+                                    {ab.pagadorNombre && (
+                                      <span
+                                        className={`font-semibold ${
+                                          ab.esPagoTercero ? 'text-amber-700' : 'text-emerald-700'
+                                        }`}
+                                      >
+                                        Pagó: {ab.pagadorNombre}
+                                        {ab.esPagoTercero ? ' (Tercero)' : ''}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                                <div className="shrink-0 text-right">
+                                  <p className="font-extrabold text-emerald-700">
+                                    {formatBs(ab.montoBs)}
+                                  </p>
+                                  <p className="text-[10px] font-semibold text-amber-700">
+                                    Resta {formatBsCompact(ab.saldoDespues)}
+                                  </p>
+                                  <button
+                                    type="button"
+                                    onClick={() => deletePaymentFromSale(sale.id, ab.id)}
+                                    className="mt-1 text-[10px] text-rose-500 hover:underline"
+                                  >
+                                    Eliminar
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Compact Table (fits cleanly at 1280px without clipping actions) */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                    <th className="px-3 py-2.5">ID / Fecha</th>
+                    <th className="px-3 py-2.5">Cliente</th>
+                    <th className="px-3 py-2.5">Ítems o Lote</th>
+                    <th className="px-2.5 py-2.5 text-right">Total</th>
+                    <th className="px-2.5 py-2.5 text-right">Pagado</th>
+                    <th className="px-2.5 py-2.5 text-right">Saldo</th>
+                    <th className="px-2.5 py-2.5">Estado</th>
+                    <th className="px-3 py-2.5 text-right">Acciones</th>
+                  </tr>
+                </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredSales.map((sale) => {
                   const isExpanded = expandedSaleId === sale.id;
@@ -599,19 +1008,19 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                   return (
                     <React.Fragment key={sale.id}>
                       <tr className="hover:bg-slate-50/80">
-                        <td className="whitespace-nowrap px-4 py-3">
+                        <td className="whitespace-nowrap px-2.5 py-2.5">
                           <span className="font-mono font-bold text-slate-900">{sale.id}</span>
-                          <p className="text-[11px] text-slate-500">{sale.fecha}</p>
+                          <p className="text-[10px] text-slate-500">{sale.fecha}</p>
                         </td>
 
-                        <td className="px-4 py-3">
-                          <p className="font-bold text-slate-900">{sale.cliente}</p>
+                        <td className="max-w-[140px] px-2.5 py-2.5">
+                          <p className="truncate font-bold text-slate-900">{sale.cliente}</p>
                           {sale.telefono && (
-                            <p className="text-[11px] text-slate-500">{sale.telefono}</p>
+                            <p className="truncate text-[10px] text-slate-500">{sale.telefono}</p>
                           )}
                         </td>
 
-                        <td className="max-w-[290px] px-4 py-3">
+                        <td className="max-w-[195px] px-2.5 py-2.5">
                           {isLoteLibre ? (
                             <div>
                               <div className="flex flex-wrap items-center gap-1.5">
@@ -643,7 +1052,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                                     title={`${it.nombre} — Asignado: ${formatBsCompact(it.precioAcordado)}`}
                                   >
                                     <span className="font-mono font-bold">{it.codigo}</span>
-                                    <span className="max-w-[130px] truncate">{it.nombre}</span>
+                                    <span className="max-w-[95px] truncate">{it.nombre}</span>
                                   </span>
                                 ))}
                               </div>
@@ -656,34 +1065,34 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                           )}
                         </td>
 
-                        <td className="whitespace-nowrap px-3 py-3 text-right font-bold text-slate-900">
+                        <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-bold text-slate-900">
                           {formatBs(sale.totalVenta)}
                         </td>
 
-                        <td className="whitespace-nowrap px-3 py-3 text-right">
+                        <td className="whitespace-nowrap px-2.5 py-2.5 text-right">
                           <div className="font-bold text-emerald-700">
                             {formatBs(sale.totalPagado)}
                           </div>
-                          <div className="mt-1 h-1.5 w-20 ml-auto overflow-hidden rounded-full bg-slate-200">
+                          <div className="ml-auto mt-1 h-1.5 w-16 overflow-hidden rounded-full bg-slate-200">
                             <div
                               className="h-full rounded-full bg-emerald-500"
                               style={{ width: `${paidPct}%` }}
                             />
                           </div>
                           <span className="text-[10px] text-slate-400">
-                            {paidPct}% ({sale.abonos.length} pago{sale.abonos.length === 1 ? '' : 's'})
+                            {paidPct}% ({sale.abonos.length})
                           </span>
                         </td>
 
                         <td
-                          className={`whitespace-nowrap px-3 py-3 text-right font-extrabold ${
+                          className={`whitespace-nowrap px-2.5 py-2.5 text-right font-extrabold ${
                             sale.saldoPendiente > 0 ? 'text-amber-700' : 'text-slate-400'
                           }`}
                         >
                           {formatBs(sale.saldoPendiente)}
                         </td>
 
-                        <td className="px-3 py-3">
+                        <td className="px-2.5 py-2.5">
                           <div className="flex flex-col gap-1">
                             <span
                               className={`inline-flex w-fit items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-bold ${PAY_STATUS_BADGE[sale.estadoPago]}`}
@@ -734,7 +1143,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                           </div>
                         </td>
 
-                        <td className="whitespace-nowrap px-4 py-3 text-right">
+                        <td className="whitespace-nowrap px-2 py-2.5 text-right">
                           <div className="inline-flex items-center divide-x divide-slate-200/90 overflow-hidden rounded-xl border border-slate-200/90 bg-slate-50/80">
                             {sale.saldoPendiente > 0 && (
                               <>
@@ -742,9 +1151,9 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                                   type="button"
                                   onClick={() => setPaymentTargetSale(sale)}
                                   title="Registrar siguiente pago / abono"
-                                  className="inline-flex items-center gap-1 bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-emerald-700"
+                                  className="inline-flex items-center gap-1 bg-emerald-600 px-2 py-1.5 text-[10px] font-bold text-white transition hover:bg-emerald-700"
                                 >
-                                  <CreditCard className="h-3.5 w-3.5" />
+                                  <CreditCard className="h-3 w-3" />
                                   Abonar
                                 </button>
                                 <a
@@ -752,7 +1161,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                                   target="_blank"
                                   rel="noreferrer"
                                   title="Enviar recordatorio amable de saldo por WhatsApp"
-                                  className="inline-flex items-center px-2 py-1.5 text-emerald-600 transition hover:bg-emerald-50"
+                                  className="inline-flex items-center px-1.5 py-1.5 text-emerald-600 transition hover:bg-emerald-50"
                                 >
                                   <MessageCircle className="h-3.5 w-3.5" />
                                 </a>
@@ -764,19 +1173,19 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                                 setExpandedSaleId(isExpanded ? null : sale.id)
                               }
                               title="Ver historial completo de pagos y fechas"
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:bg-white"
+                              className="inline-flex items-center gap-0.5 px-2 py-1.5 text-[10px] font-semibold text-slate-700 transition hover:bg-white"
                             >
                               Pagos ({sale.abonos.length})
                               {isExpanded ? (
-                                <ChevronUp className="h-3.5 w-3.5" />
+                                <ChevronUp className="h-3 w-3" />
                               ) : (
-                                <ChevronDown className="h-3.5 w-3.5" />
+                                <ChevronDown className="h-3 w-3" />
                               )}
                             </button>
                             <button
                               type="button"
                               onClick={() => setReceiptSale(sale)}
-                              className="inline-flex items-center px-2 py-1.5 text-slate-600 transition hover:bg-white hover:text-amber-600"
+                              className="inline-flex items-center px-1.5 py-1.5 text-slate-600 transition hover:bg-white hover:text-amber-600"
                               title="Generar Recibo / Nota de Entrega (PNG WhatsApp o PDF)"
                               aria-label={`Recibo ${sale.id}`}
                             >
@@ -785,7 +1194,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                             <button
                               type="button"
                               onClick={() => setEditingSale(sale)}
-                              className="inline-flex items-center gap-1 px-2 py-1.5 text-slate-600 transition hover:bg-white hover:text-brand-600"
+                              className="inline-flex items-center gap-1 px-1.5 py-1.5 text-slate-600 transition hover:bg-white hover:text-brand-600"
                               title="Editar venta o lote"
                               aria-label={`Editar ${sale.id}`}
                             >
@@ -802,7 +1211,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
                                   deleteSale(sale.id);
                                 }
                               }}
-                              className="inline-flex items-center px-2 py-1.5 text-rose-500 transition hover:bg-rose-50 hover:text-rose-600"
+                              className="inline-flex items-center px-1.5 py-1.5 text-rose-500 transition hover:bg-rose-50 hover:text-rose-600"
                               title="Eliminar registro"
                               aria-label={`Eliminar ${sale.id}`}
                             >
@@ -1138,6 +1547,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
       </>

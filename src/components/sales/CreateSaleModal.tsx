@@ -1,5 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Boxes, Calendar, Check, Package, Search, ShoppingBag, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Boxes,
+  Calendar,
+  Check,
+  Package,
+  Search,
+  ShoppingBag,
+  UserCheck,
+  X,
+} from 'lucide-react';
 import { useInventory } from '../../context/InventoryContext';
 import { PaymentMethod, SaleType } from '../../types/inventory';
 import { formatBs, formatBsCompact, round2 } from '../../utils/businessRules';
@@ -7,15 +17,18 @@ import { formatBs, formatBsCompact, round2 } from '../../utils/businessRules';
 interface CreateSaleModalProps {
   open: boolean;
   initialProductIds?: string[];
+  initialClient?: { cliente: string; telefono: string } | null;
   onClose: () => void;
 }
 
 export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
   open,
   initialProductIds = [],
+  initialClient = null,
   onClose,
 }) => {
   const { state, selectedBoxId, createSale, getDefaultCollectorName } = useInventory();
+  const wasOpenRef = useRef(false);
 
   const [saleMode, setSaleMode] = useState<SaleType>('articulos');
   const [itemStatusFilter, setItemStatusFilter] = useState<
@@ -33,16 +46,78 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
 
   const [cliente, setCliente] = useState('');
   const [telefono, setTelefono] = useState('');
+  const [showClientSuggestions, setShowClientSuggestions] = useState(false);
   const [fecha, setFecha] = useState(() => new Date().toISOString().slice(0, 10));
   const [fechaProximoPago, setFechaProximoPago] = useState('');
   const [totalVenta, setTotalVenta] = useState<number>(0);
   const [customTotalTouched, setCustomTotalTouched] = useState(false);
+  const [abonoCustomTouched, setAbonoCustomTouched] = useState(false);
   const [entregado, setEntregado] = useState(true);
   const [abonoMonto, setAbonoMonto] = useState<number>(0);
   const [abonoFecha, setAbonoFecha] = useState(() => new Date().toISOString().slice(0, 10));
   const [abonoMetodo, setAbonoMetodo] = useState<PaymentMethod>('QR');
   const [abonoNota, setAbonoNota] = useState('Pago #1 (Inicial)');
   const [notas, setNotas] = useState('');
+
+  // Known clients for instant autocomplete (Name + WhatsApp + active debt warning)
+  const knownClients = useMemo(() => {
+    const map = new Map<
+      string,
+      { cliente: string; telefono: string; compras: number; deuda: number }
+    >();
+    for (const s of state.sales) {
+      const name = (s.cliente || '').trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      const prev = map.get(key);
+      if (prev) {
+        prev.compras += 1;
+        prev.deuda = round2(prev.deuda + s.saldoPendiente);
+        if (!prev.telefono && s.telefono) prev.telefono = s.telefono;
+      } else {
+        map.set(key, {
+          cliente: name,
+          telefono: s.telefono || '',
+          compras: 1,
+          deuda: round2(s.saldoPendiente),
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.compras - a.compras);
+  }, [state.sales]);
+
+  const matchingClients = useMemo(() => {
+    const q = cliente.trim().toLowerCase();
+    if (!q) return knownClients.slice(0, 5);
+    return knownClients
+      .filter(
+        (c) =>
+          c.cliente.toLowerCase().includes(q) || c.telefono.replace(/\D/g, '').includes(q)
+      )
+      .slice(0, 5);
+  }, [cliente, knownClients]);
+
+  const matchedExistingClient = useMemo(
+    () => knownClients.find((c) => c.cliente.toLowerCase() === cliente.trim().toLowerCase()) ?? null,
+    [cliente, knownClients]
+  );
+
+  // Quick collector chips (avoids typos splitting Arqueo de Caja)
+  const collectorChips = useMemo(() => {
+    const set = new Map<string, string>();
+    const defaults = [getDefaultCollectorName(), 'Roberto', 'Goldien'];
+    for (const d of defaults) {
+      const clean = d.trim();
+      if (clean && !set.has(clean.toLowerCase())) set.set(clean.toLowerCase(), clean);
+    }
+    for (const s of state.sales) {
+      for (const a of s.abonos) {
+        const clean = (a.cobradoPor || '').trim();
+        if (clean && !set.has(clean.toLowerCase())) set.set(clean.toLowerCase(), clean);
+      }
+    }
+    return Array.from(set.values()).slice(0, 5);
+  }, [getDefaultCollectorName, state.sales]);
 
   const eligibleProducts = useMemo(
     () =>
@@ -59,8 +134,15 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
 
   const boxMap = useMemo(() => new Map(state.boxes.map((b) => [b.id, b])), [state.boxes]);
 
+  // Initialize modal state ONLY on open transition (prevents resetting loteBoxId/fields on re-renders)
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
+
     const today = new Date().toISOString().slice(0, 10);
     const validPreselected = initialProductIds.filter((id) =>
       state.products.some((p) => p.id === id && !p.ventaId)
@@ -79,11 +161,16 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
     setQtyByProductId(initQtys);
     setCobradoPor(getDefaultCollectorName());
     setSearch('');
-    setLoteBoxId(selectedBoxId !== 'ALL' ? selectedBoxId : state.boxes[0]?.id ?? '');
+    const defaultActiveBox =
+      selectedBoxId !== 'ALL'
+        ? selectedBoxId
+        : state.boxes.find((b) => b.estadoLote === 'Activa')?.id ?? state.boxes[0]?.id ?? '';
+    setLoteBoxId(defaultActiveBox);
     setLoteDescripcion('');
     setLoteCantidadAprox(5);
-    setCliente('');
-    setTelefono('');
+    setCliente(initialClient?.cliente ?? '');
+    setTelefono(initialClient?.telefono ?? '');
+    setShowClientSuggestions(false);
     setFecha(today);
     setFechaProximoPago('');
     setCustomTotalTouched(false);
@@ -115,15 +202,13 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
     setAbonoNota(allReservedOnly ? 'Seña de reserva' : 'Pago #1 (Inicial)');
     setNotas('');
     setTotalVenta(sumTarget);
-    // If items already had partial payments / señas recorded, carry them over automatically!
-    setAbonoMonto(
-      preselectedItems.some(
-        (p) => p.estado === 'Entregado (Pago Parcial)' || p.estado === 'Reservado'
-      )
-        ? existingPaidSum
-        : sumTarget
+    const hasCarriedPayment = preselectedItems.some(
+      (p) => p.estado === 'Entregado (Pago Parcial)' || p.estado === 'Reservado'
     );
-  }, [initialProductIds, open, selectedBoxId, state.boxes, state.products]);
+    setAbonoCustomTouched(hasCarriedPayment);
+    // If items already had partial payments / señas recorded, carry them over automatically!
+    setAbonoMonto(hasCarriedPayment ? existingPaidSum : sumTarget);
+  }, [getDefaultCollectorName, initialClient, initialProductIds, open, selectedBoxId, state.boxes, state.products]);
 
   const selectedProducts = useMemo(
     () => eligibleProducts.filter((p) => selectedIds.includes(p.id)),
@@ -163,9 +248,11 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
           }, 0)
         );
         setAbonoMonto(carriedPaid);
+      } else if (!abonoCustomTouched) {
+        setAbonoMonto(sumLista);
       }
     }
-  }, [customTotalTouched, saleMode, selectedProducts, sumLista]);
+  }, [abonoCustomTouched, customTotalTouched, saleMode, selectedProducts, sumLista]);
 
   const filteredAvailable = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -299,6 +386,7 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                   if (totalVenta === 0) {
                     setTotalVenta(500);
                     setAbonoMonto(100);
+                    setAbonoCustomTouched(true);
                   }
                 }}
                 className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
@@ -320,7 +408,11 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="grid flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-12">
+        <form
+          id="create-sale-form"
+          onSubmit={handleSubmit}
+          className="grid flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-12"
+        >
           {/* Left Column: Either SKU selector OR Client Lote builder */}
           <div className="flex flex-col border-b border-slate-200 p-5 lg:col-span-5 lg:border-b-0 lg:border-r">
             {saleMode === 'lote_libre' ? (
@@ -541,7 +633,7 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
               </span>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
+                <div className="relative">
                   <label className="mb-1 block text-xs font-semibold text-slate-700">
                     Cliente *
                   </label>
@@ -549,10 +641,50 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                     type="text"
                     required
                     value={cliente}
-                    onChange={(e) => setCliente(e.target.value)}
-                    placeholder="Ej. María López (Revendedora)"
+                    onFocus={() => setShowClientSuggestions(true)}
+                    onBlur={() => window.setTimeout(() => setShowClientSuggestions(false), 160)}
+                    onChange={(e) => {
+                      setCliente(e.target.value);
+                      setShowClientSuggestions(true);
+                    }}
+                    placeholder="Escribe o elige cliente frecuente..."
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none"
                   />
+                  {showClientSuggestions && matchingClients.length > 0 && (
+                    <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-44 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-xl">
+                      <p className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Clientes registrados (1 clic rellena WhatsApp)
+                      </p>
+                      {matchingClients.map((c) => (
+                        <button
+                          key={c.cliente}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            setCliente(c.cliente);
+                            if (c.telefono) setTelefono(c.telefono);
+                            setShowClientSuggestions(false);
+                          }}
+                          className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-brand-50"
+                        >
+                          <span className="truncate font-semibold text-slate-800">
+                            <UserCheck className="mr-1 inline h-3 w-3 text-brand-600" />
+                            {c.cliente}
+                          </span>
+                          <span className="shrink-0 text-[10px] text-slate-500">
+                            {c.telefono || `${c.compras} compra(s)`}
+                            {c.deuda > 0 ? ` • Debe ${formatBsCompact(c.deuda)}` : ''}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {matchedExistingClient && matchedExistingClient.deuda > 0 && (
+                    <p className="mt-1 flex items-center gap-1 text-[10px] font-bold text-amber-700">
+                      <AlertTriangle className="h-3 w-3 shrink-0" />
+                      Este cliente ya tiene {formatBs(matchedExistingClient.deuda)} por cobrar en otra venta.
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">
@@ -562,7 +694,7 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                     type="text"
                     value={telefono}
                     onChange={(e) => setTelefono(e.target.value)}
-                    placeholder="Ej. 707-12345"
+                    placeholder="Ej. 70712345"
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none"
                   />
                 </div>
@@ -605,8 +737,12 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                     required
                     value={totalVenta}
                     onChange={(e) => {
+                      const nextTotal = Number(e.target.value);
                       setCustomTotalTouched(true);
-                      setTotalVenta(Number(e.target.value));
+                      setTotalVenta(nextTotal);
+                      if (!abonoCustomTouched) {
+                        setAbonoMonto(round2(Math.max(0, nextTotal)));
+                      }
                     }}
                     className="w-full rounded-xl border border-brand-300 bg-brand-50/40 px-3 py-2 text-sm font-bold text-brand-900"
                   />
@@ -653,34 +789,38 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                       : 'Seña / Adelanto de Reserva (Bs 0 si reservó sin seña)'}
                   </span>
                   <div className="flex gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setAbonoMonto(0)}
-                      className="rounded-md bg-white px-2 py-0.5 text-[10px] font-bold text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"
-                    >
-                      Sin seña
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAbonoMonto(round2(totalVenta / 5))}
-                      className="rounded-md bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50"
-                    >
-                      20%
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAbonoMonto(round2(totalVenta / 2))}
-                      className="rounded-md bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50"
-                    >
-                      50%
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAbonoMonto(round2(totalVenta))}
-                      className="rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-700"
-                    >
-                      100%
-                    </button>
+                    {(
+                      [
+                        { label: 'Sin seña', target: 0, isFull: false },
+                        { label: '20%', target: round2(totalVenta / 5), isFull: false },
+                        { label: '50%', target: round2(totalVenta / 2), isFull: false },
+                        { label: '100%', target: round2(totalVenta), isFull: true },
+                      ] as const
+                    ).map((preset) => {
+                      const isActive =
+                        preset.target === 0
+                          ? abonoMonto <= 0.009
+                          : totalVenta > 0 && Math.abs(abonoMonto - preset.target) <= 0.05;
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => {
+                            setAbonoMonto(preset.target);
+                            setAbonoCustomTouched(!preset.isFull);
+                          }}
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-bold transition ${
+                            isActive
+                              ? preset.isFull
+                                ? 'bg-emerald-600 text-white shadow-sm'
+                                : 'bg-slate-900 text-white shadow-sm'
+                              : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -694,7 +834,10 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                       min={0}
                       step="any"
                       value={abonoMonto}
-                      onChange={(e) => setAbonoMonto(Number(e.target.value))}
+                      onChange={(e) => {
+                        setAbonoCustomTouched(true);
+                        setAbonoMonto(Number(e.target.value));
+                      }}
                       className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-bold text-emerald-800"
                     />
                   </div>
@@ -736,6 +879,28 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                     />
                   </div>
                 </div>
+                {collectorChips.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                    <span className="text-[10px] font-semibold text-slate-400">Cobrador rápido:</span>
+                    {collectorChips.map((chip) => {
+                      const active = cobradoPor.trim().toLowerCase() === chip.toLowerCase();
+                      return (
+                        <button
+                          key={chip}
+                          type="button"
+                          onClick={() => setCobradoPor(chip)}
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
+                            active
+                              ? 'bg-indigo-600 text-white'
+                              : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-indigo-50'
+                          }`}
+                        >
+                          {chip}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div>
@@ -749,46 +914,48 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                 />
               </div>
             </div>
-
-            <div className="space-y-3 border-t border-slate-200 pt-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs text-white">
-                <div>
-                  <span className="text-slate-400">Saldo Pendiente:</span>{' '}
-                  <strong className={saldoPreview > 0 ? 'text-amber-300' : 'text-emerald-300'}>
-                    {formatBs(saldoPreview)}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-slate-400">Estado:</span>{' '}
-                  <strong className="text-sky-300">{resultingStatus}</strong>
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={!canSubmit}
-                  className={`rounded-xl px-5 py-2 text-sm font-bold text-white shadow-sm transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                    saleMode === 'lote_libre'
-                      ? 'bg-indigo-600 hover:bg-indigo-700'
-                      : 'bg-brand-600 hover:bg-brand-700'
-                  }`}
-                >
-                  {saleMode === 'lote_libre'
-                    ? 'Registrar Lote para Cliente'
-                    : `Registrar Venta (${selectedProducts.length})`}
-                </button>
-              </div>
-            </div>
           </div>
         </form>
+
+        {/* Sticky Footer: always reachable on mobile & desktop without scrolling past items */}
+        <div className="shrink-0 space-y-2.5 border-t border-slate-200 bg-white px-4 py-3 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900 px-3.5 py-2 text-xs text-white">
+            <div>
+              <span className="text-slate-400">Saldo:</span>{' '}
+              <strong className={saldoPreview > 0 ? 'text-amber-300' : 'text-emerald-300'}>
+                {formatBs(saldoPreview)}
+              </strong>
+            </div>
+            <div>
+              <span className="text-slate-400">Estado:</span>{' '}
+              <strong className="text-sky-300">{resultingStatus}</strong>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:text-sm"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              form="create-sale-form"
+              disabled={!canSubmit}
+              className={`rounded-xl px-4 py-2 text-xs font-bold text-white shadow-sm transition disabled:cursor-not-allowed disabled:opacity-50 sm:px-5 sm:text-sm ${
+                saleMode === 'lote_libre'
+                  ? 'bg-indigo-600 hover:bg-indigo-700'
+                  : 'bg-brand-600 hover:bg-brand-700'
+              }`}
+            >
+              {saleMode === 'lote_libre'
+                ? 'Registrar Lote para Cliente'
+                : `Registrar Venta (${selectedProducts.length})`}
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );

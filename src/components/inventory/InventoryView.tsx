@@ -143,6 +143,20 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         if (!hay.includes(q)) return false;
       }
       return true;
+    }).sort((a, b) => {
+      // Show active/sellable stock first (Disponible -> Reservado -> Pago Parcial), finished items at bottom
+      const rank = (st: ProductStatus) =>
+        st === 'Disponible'
+          ? 0
+          : st === 'Reservado'
+            ? 1
+            : st === 'Entregado (Pago Parcial)'
+              ? 2
+              : st === 'Vendido (100% pagado)'
+                ? 3
+                : 4;
+      const diff = rank(a.estado) - rank(b.estado);
+      return diff !== 0 ? diff : a.codigo.localeCompare(b.codigo);
     });
   }, [boxMap, boxProducts, categoryFilter, publishFilter, search, statusFilter]);
 
@@ -728,10 +742,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onStartComboSale([p.id])}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold text-emerald-700 hover:bg-white"
+                            className="inline-flex items-center gap-1 bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
                             title="Vender / Meter a Lote"
                           >
                             <ShoppingBag className="h-3.5 w-3.5" />
+                            <span>Vender</span>
                           </button>
                         )}
                         <button

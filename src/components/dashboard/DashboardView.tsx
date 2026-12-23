@@ -10,6 +10,7 @@ import {
   Package,
   PiggyBank,
   TrendingUp,
+  Truck,
   Wallet,
 } from 'lucide-react';
 import {
@@ -44,7 +45,7 @@ const STATUS_BADGE_COLORS: Record<ProductStatus, string> = {
 };
 
 export const DashboardView: React.FC = () => {
-  const { state, selectedBoxId, setActiveTab, setSelectedBoxId } = useInventory();
+  const { state, selectedBoxId, setActiveTab, setSelectedBoxId, toggleSaleDelivered } = useInventory();
   const [quickPaySale, setQuickPaySale] = useState<Sale | null>(null);
 
   // Collections & Deliveries Agenda ("Hoy toca cobrar...")
@@ -281,6 +282,11 @@ export const DashboardView: React.FC = () => {
                       <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${badgeStyle}`}>
                         {badgeText}
                       </span>
+                      {!sale.entregado && urgency !== 'reserved' && (
+                        <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">
+                          Reserva • Sin entregar
+                        </span>
+                      )}
                     </div>
                     <p className="mt-0.5 text-[11px] text-slate-500">
                       <span className="font-mono font-semibold">{sale.id}</span> • Saldo:{' '}
@@ -289,6 +295,16 @@ export const DashboardView: React.FC = () => {
                   </div>
 
                   <div className="inline-flex shrink-0 items-center divide-x divide-slate-200 overflow-hidden rounded-lg border border-slate-200 bg-white">
+                    {!sale.entregado && (
+                      <button
+                        type="button"
+                        onClick={() => toggleSaleDelivered(sale.id, true)}
+                        title="Marcar reserva como entregada al cliente"
+                        className="p-1.5 text-sky-600 hover:bg-sky-50"
+                      >
+                        <Truck className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                     <a
                       href={waUrl}
                       target="_blank"
