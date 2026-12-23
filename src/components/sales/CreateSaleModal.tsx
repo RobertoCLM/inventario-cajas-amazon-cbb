@@ -1,18 +1,32 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import * as XLSX from 'xlsx';
 import {
   AlertTriangle,
+  ArrowRight,
   Boxes,
   Calendar,
   Check,
+  CheckCircle2,
+  ClipboardCheck,
+  FileSpreadsheet,
+  Image as ImageIcon,
+  Loader2,
   Package,
   Search,
   ShoppingBag,
+  Sparkles,
   UserCheck,
   X,
 } from 'lucide-react';
 import { useInventory } from '../../context/InventoryContext';
 import { PaymentMethod, SaleType } from '../../types/inventory';
 import { formatBs, formatBsCompact, round2 } from '../../utils/businessRules';
+import { compressImageBlob } from '../../utils/imageCompressor';
+import {
+  ClientOrderImportDraft,
+  getSavedGeminiApiKey,
+  parseClientOrderFromFile,
+} from '../../services/ai/geminiService';
 
 interface CreateSaleModalProps {
   open: boolean;
@@ -27,8 +41,19 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
   initialClient = null,
   onClose,
 }) => {
-  const { state, selectedBoxId, createSale, getDefaultCollectorName } = useInventory();
+  const {
+    state,
+    photos,
+    selectedBoxId,
+    createSale,
+    getDefaultCollectorName,
+    pushToast,
+    setActiveTab,
+  } = useInventory();
   const wasOpenRef = useRef(false);
+  const [aiParsingOrder, setAiParsingOrder] = useState(false);
+  const [aiOrderDraft, setAiOrderDraft] = useState<ClientOrderImportDraft | null>(null);
+  const [aiDraftPreviewImg, setAiDraftPreviewImg] = useState<string | null>(null);
 
   const [saleMode, setSaleMode] = useState<SaleType>('articulos');
   const [itemStatusFilter, setItemStatusFilter] = useState<
@@ -208,6 +233,8 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
     setAbonoCustomTouched(hasCarriedPayment);
     // If items already had partial payments / señas recorded, carry them over automatically!
     setAbonoMonto(hasCarriedPayment ? existingPaidSum : sumTarget);
+    setAiOrderDraft(null);
+    setAiDraftPreviewImg(null);
   }, [getDefaultCollectorName, initialClient, initialProductIds, open, selectedBoxId, state.boxes, state.products]);
 
   const selectedProducts = useMemo(
@@ -284,6 +311,196 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
       : entregado
         ? 'Entregado (Pago Parcial)'
         : 'Reservado';
+
+  const handleAiImportOrderFile = async (file: File) => {
+    const apiKey = getSavedGeminiApiKey();
+    if (!apiKey) {
+      pushToast({
+        type: 'warning',
+        title: 'Configura tu Gemini API Key gratuita en Asistente IA',
+        detail: 'Necesaria para leer fotos manuscritas, capturas o Excel con IA.',
+      });
+      onClose();
+      setActiveTab('ai');
+      return;
+    }
+
+    setAiParsingOrder(true);
+    try {
+      const lowerName = file.name.toLowerCase();
+      const isSpreadsheet =
+        lowerName.endsWith('.xlsx') ||
+        lowerName.endsWith('.xls') ||
+        lowerName.endsWith('.csv') ||
+        file.type.includes('spreadsheet') ||
+        file.type.includes('excel') ||
+        file.type === 'text/csv';
+
+      let imageDataUrl: string | undefined;
+      let spreadsheetText: string | undefined;
+
+      if (isSpreadsheet) {
+        const buf = await file.arrayBuffer();
+        const wb = XLSX.read(buf, { type: 'array' });
+        const sheetDump: string[] = [];
+        for (const name of wb.SheetNames.slice(0, 3)) {
+          const sheet = wb.Sheets[name];
+          const csv = XLSX.utils.sheet_to_csv(sheet, { blankrows: false });
+          if (csv.trim()) sheetDump.push(`--- HOJA: ${name} ---\n${csv}`);
+        }
+        spreadsheetText = sheetDump.join('\n\n');
+        if (!spreadsheetText.trim()) {
+          throw new Error('El archivo Excel/CSV parece estar vacío.');
+        }
+        setAiDraftPreviewImg(null);
+      } else {
+        const compressed = await compressImageBlob(file, {
+          maxDimension: 1400,
+          quality: 0.85,
+          preferWebP: false,
+        });
+        imageDataUrl = compressed.dataUrl;
+        setAiDraftPreviewImg(compressed.dataUrl);
+      }
+
+      const draft = await parseClientOrderFromFile({
+        apiKey,
+        sourceLabel: file.name,
+        imageDataUrl,
+        spreadsheetText,
+        boxes: state.boxes,
+        eligibleProducts,
+        knownClients: knownClients.map((c) => ({ cliente: c.cliente, telefono: c.telefono })),
+      });
+
+      // Preserve currently typed client if AI didn't detect one on the paper/Excel
+      if (!draft.clienteDetectado && cliente.trim()) {
+        draft.clienteDetectado = cliente.trim();
+        draft.telefonoDetectado = telefono.trim();
+      }
+
+      setAiOrderDraft(draft);
+      pushToast({
+        type: 'success',
+        title: `✨ Lista leída: ${draft.items.length} ítem(s) detectados`,
+        detail: 'Elige o confirma el cliente y dale visto bueno para llenar esta venta.',
+      });
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'No se pudo leer el archivo con IA',
+        detail: err instanceof Error ? err.message : 'Intenta con otra imagen o archivo Excel.',
+      });
+    } finally {
+      setAiParsingOrder(false);
+    }
+  };
+
+  const handleApplyAiOrderDraft = () => {
+    if (!aiOrderDraft) return;
+    const chosenItems = aiOrderDraft.items.filter((it) => it.selected);
+    const matchedIds: string[] = [];
+    const nextQtys: Record<string, number> = { ...qtyByProductId };
+    const unmatchedTexts: string[] = [];
+
+    for (const it of chosenItems) {
+      if (it.productId && eligibleProducts.some((p) => p.id === it.productId)) {
+        if (!matchedIds.includes(it.productId)) {
+          matchedIds.push(it.productId);
+        }
+        const prod = eligibleProducts.find((p) => p.id === it.productId);
+        const maxQty = Math.max(1, prod?.cantidad ?? 1);
+        nextQtys[it.productId] = Math.min(maxQty, Math.max(1, it.cantidad));
+      } else {
+        unmatchedTexts.push(`${it.textoOrigen}${it.cantidad > 1 ? ` (x${it.cantidad})` : ''}`);
+      }
+    }
+
+    if (aiOrderDraft.clienteDetectado.trim()) {
+      setCliente(aiOrderDraft.clienteDetectado.trim());
+    }
+    if (aiOrderDraft.telefonoDetectado.trim()) {
+      setTelefono(aiOrderDraft.telefonoDetectado.trim());
+    }
+    if (aiOrderDraft.fechaDetectada) {
+      setFecha(aiOrderDraft.fechaDetectada);
+      setAbonoFecha(aiOrderDraft.fechaDetectada);
+    }
+    setEntregado(aiOrderDraft.entregadoDetectado);
+    setAbonoMetodo(aiOrderDraft.metodoDetectado);
+    setAbonoNota(
+      aiOrderDraft.entregadoDetectado ? 'Pago #1 (Inicial)' : 'Seña de reserva'
+    );
+
+    const extraNotes = [
+      aiOrderDraft.notasDetectadas,
+      matchedIds.length > 0 && unmatchedTexts.length > 0
+        ? `Sin SKU: ${unmatchedTexts.join(', ')}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' • ');
+    if (extraNotes) setNotas(extraNotes);
+
+    if (matchedIds.length > 0) {
+      setSaleMode('articulos');
+      setSelectedIds(matchedIds);
+      setQtyByProductId(nextQtys);
+
+      const computedSum = round2(
+        matchedIds.reduce((acc, id) => {
+          const p = eligibleProducts.find((x) => x.id === id);
+          if (!p) return acc;
+          const q = nextQtys[id] ?? 1;
+          const unitP =
+            p.precioVendidoReal > 0 && p.cantidad > 0
+              ? p.precioVendidoReal / p.cantidad
+              : p.precioFinal;
+          return acc + unitP * q;
+        }, 0)
+      );
+
+      const finalTotal = aiOrderDraft.totalDetectado > 0 ? aiOrderDraft.totalDetectado : computedSum;
+      setCustomTotalTouched(aiOrderDraft.totalDetectado > 0);
+      setTotalVenta(finalTotal);
+
+      if (aiOrderDraft.abonoDetectado !== null) {
+        setAbonoMonto(aiOrderDraft.abonoDetectado);
+        setAbonoCustomTouched(true);
+      } else {
+        setAbonoMonto(finalTotal);
+        setAbonoCustomTouched(false);
+      }
+    } else {
+      setSaleMode('lote_libre');
+      setLoteDescripcion(
+        unmatchedTexts.join(' + ') || aiOrderDraft.resumen || `Lote desde ${aiOrderDraft.sourceLabel}`
+      );
+      setLoteCantidadAprox(
+        Math.max(1, chosenItems.reduce((acc, it) => acc + Math.max(1, it.cantidad), 0))
+      );
+      setCustomTotalTouched(true);
+      const finalTotal = aiOrderDraft.totalDetectado > 0 ? aiOrderDraft.totalDetectado : totalVenta;
+      setTotalVenta(finalTotal);
+      if (aiOrderDraft.abonoDetectado !== null) {
+        setAbonoMonto(aiOrderDraft.abonoDetectado);
+        setAbonoCustomTouched(true);
+      } else {
+        setAbonoMonto(finalTotal);
+        setAbonoCustomTouched(false);
+      }
+    }
+
+    setAiOrderDraft(null);
+    pushToast({
+      type: 'success',
+      title: '✅ Formulario rellenado con visto bueno',
+      detail:
+        matchedIds.length > 0
+          ? `${matchedIds.length} artículo(s) seleccionados para ${aiOrderDraft.clienteDetectado || 'tu cliente'}.`
+          : `Lote Libre cargado para ${aiOrderDraft.clienteDetectado || 'tu cliente'}.`,
+    });
+  };
 
   const canSubmit =
     saleMode === 'lote_libre'
@@ -365,12 +582,36 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-nowrap">
+            {/* AI Order Import Button: Photo (handwritten / WhatsApp) OR Excel (.xlsx/.csv) */}
+            <label
+              title="Subir foto de lista escrita a mano, captura de imagen o archivo Excel (.xlsx/.csv) para cruzar con tu inventario y llenar esta venta con IA"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:from-violet-700 hover:to-indigo-700"
+            >
+              {aiParsingOrder ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              <span>{aiParsingOrder ? 'Leyendo IA...' : 'IA Foto / Excel'}</span>
+              <input
+                type="file"
+                accept="image/*,.xlsx,.xls,.csv"
+                disabled={aiParsingOrder}
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleAiImportOrderFile(f);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+
+            <div className="inline-flex shrink-0 rounded-xl border border-slate-200 bg-slate-100 p-0.5">
               <button
                 type="button"
                 onClick={() => setSaleMode('articulos')}
-                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                   saleMode === 'articulos'
                     ? 'bg-white text-slate-900 shadow-sm'
                     : 'text-slate-500 hover:text-slate-800'
@@ -389,7 +630,7 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                     setAbonoCustomTouched(true);
                   }
                 }}
-                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                   saleMode === 'lote_libre'
                     ? 'bg-indigo-600 text-white shadow-sm'
                     : 'text-slate-500 hover:text-slate-800'
@@ -408,6 +649,296 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
           </div>
         </div>
 
+        {/* Inline AI Review & Client Selection Pre-Approval Panel */}
+        {aiOrderDraft ? (
+          <div className="flex-1 space-y-4 overflow-y-auto bg-slate-50/70 p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-violet-200 bg-violet-50 px-4 py-3">
+              <div className="flex items-center gap-2.5">
+                <div className="rounded-lg bg-violet-600 p-1.5 text-white">
+                  <ClipboardCheck className="h-4 w-4" />
+                </div>
+                <div>
+                  <p className="text-xs font-extrabold text-violet-950">
+                    Cuadro Previo de Visto Bueno — {aiOrderDraft.sourceLabel}
+                  </p>
+                  <p className="text-[11px] text-violet-800">{aiOrderDraft.resumen}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAiOrderDraft(null)}
+                className="rounded-lg border border-violet-200 bg-white px-2.5 py-1 text-xs font-semibold text-violet-800 hover:bg-violet-100"
+              >
+                Volver sin aplicar
+              </button>
+            </div>
+
+            {/* Step A: Pick or Confirm Client to fill */}
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+              <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                1. Selecciona o confirma el Cliente que llenaremos
+              </p>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                    Cliente *
+                  </label>
+                  <input
+                    type="text"
+                    value={aiOrderDraft.clienteDetectado}
+                    onChange={(e) =>
+                      setAiOrderDraft((prev) =>
+                        prev ? { ...prev, clienteDetectado: e.target.value } : null
+                      )
+                    }
+                    placeholder="Nombre del cliente..."
+                    className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                    WhatsApp / Teléfono
+                  </label>
+                  <input
+                    type="text"
+                    value={aiOrderDraft.telefonoDetectado}
+                    onChange={(e) =>
+                      setAiOrderDraft((prev) =>
+                        prev ? { ...prev, telefonoDetectado: e.target.value } : null
+                      )
+                    }
+                    placeholder="Ej. 70712345"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-xs"
+                  />
+                </div>
+              </div>
+              {knownClients.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-bold uppercase text-slate-400">
+                    Clientes registrados:
+                  </span>
+                  {knownClients.slice(0, 8).map((c) => {
+                    const isPicked =
+                      aiOrderDraft.clienteDetectado.trim().toLowerCase() ===
+                      c.cliente.toLowerCase();
+                    return (
+                      <button
+                        key={c.cliente}
+                        type="button"
+                        onClick={() =>
+                          setAiOrderDraft((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  clienteDetectado: c.cliente,
+                                  telefonoDetectado: c.telefono || prev.telefonoDetectado,
+                                }
+                              : null
+                          )
+                        }
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold transition ${
+                          isPicked
+                            ? 'bg-brand-600 text-white shadow-sm'
+                            : 'bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700'
+                        }`}
+                      >
+                        <UserCheck className="h-3 w-3" />
+                        {c.cliente}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {aiDraftPreviewImg && (
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white p-2">
+                <img
+                  src={aiDraftPreviewImg}
+                  alt="Lista cargada"
+                  className="mx-auto max-h-44 rounded-lg object-contain"
+                />
+              </div>
+            )}
+
+            {/* Step B: Review matched products against inventory */}
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  2. Coincidencia de artículos con tu Inventario ({aiOrderDraft.items.length})
+                </p>
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                  {aiOrderDraft.items.filter((i) => i.selected && i.productId).length} coinciden con SKU
+                </span>
+              </div>
+
+              {aiOrderDraft.items.length === 0 ? (
+                <p className="py-4 text-center text-xs text-slate-500">
+                  No se detectaron líneas de productos en este archivo.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {aiOrderDraft.items.map((it, idx) => {
+                    const matchedProd = it.productId
+                      ? eligibleProducts.find((p) => p.id === it.productId)
+                      : undefined;
+                    const photo = matchedProd?.fotoKey
+                      ? photos.get(matchedProd.fotoKey)
+                      : undefined;
+                    const badgeCls = it.productId
+                      ? it.confianza === 'alta'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-amber-100 text-amber-900'
+                      : 'bg-slate-200 text-slate-700';
+
+                    return (
+                      <div
+                        key={`ord-it-${idx}`}
+                        className={`flex flex-col gap-2 rounded-xl border p-2.5 lg:flex-row lg:items-center ${
+                          !it.selected
+                            ? 'border-slate-200 bg-slate-50 opacity-55'
+                            : it.productId
+                              ? 'border-emerald-200 bg-emerald-50/25'
+                              : 'border-amber-200 bg-amber-50/25'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 lg:w-56 lg:shrink-0">
+                          <input
+                            type="checkbox"
+                            checked={it.selected}
+                            onChange={(e) =>
+                              setAiOrderDraft((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      items: prev.items.map((row, rIdx) =>
+                                        rIdx === idx ? { ...row, selected: e.target.checked } : row
+                                      ),
+                                    }
+                                  : null
+                              )
+                            }
+                            className="h-4 w-4 rounded border-slate-300 text-emerald-600"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-bold text-slate-800">
+                              {it.textoOrigen}
+                            </p>
+                            <span className={`inline-block rounded-full px-1.5 py-0.5 text-[9px] font-bold ${badgeCls}`}>
+                              {it.productId
+                                ? it.confianza === 'alta'
+                                  ? '✓ Coincide'
+                                  : '⚠ Revisar'
+                                : 'Sin SKU'}
+                            </span>
+                          </div>
+                          <input
+                            type="number"
+                            min={1}
+                            step={1}
+                            value={it.cantidad}
+                            onChange={(e) =>
+                              setAiOrderDraft((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      items: prev.items.map((row, rIdx) =>
+                                        rIdx === idx
+                                          ? {
+                                              ...row,
+                                              cantidad: Math.max(
+                                                1,
+                                                Math.round(Number(e.target.value) || 1)
+                                              ),
+                                            }
+                                          : row
+                                      ),
+                                    }
+                                  : null
+                              )
+                            }
+                            className="w-12 rounded-md border border-slate-200 bg-white px-1.5 py-1 text-center text-xs font-bold"
+                            title="Cantidad"
+                          />
+                        </div>
+
+                        <ArrowRight className="hidden h-4 w-4 shrink-0 text-slate-400 lg:block" />
+
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                          <div className="h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
+                            {photo ? (
+                              <img
+                                src={photo.dataUrl}
+                                alt={matchedProd?.nombre}
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center text-slate-300">
+                                <ImageIcon className="h-3.5 w-3.5" />
+                              </div>
+                            )}
+                          </div>
+                          <select
+                            value={it.productId ?? ''}
+                            onChange={(e) => {
+                              const nextId = e.target.value || null;
+                              setAiOrderDraft((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      items: prev.items.map((row, rIdx) =>
+                                        rIdx === idx
+                                          ? {
+                                              ...row,
+                                              productId: nextId,
+                                              confianza: nextId ? 'alta' : 'ninguna',
+                                            }
+                                          : row
+                                      ),
+                                    }
+                                  : null
+                              );
+                            }}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-800"
+                          >
+                            <option value="">— Sin coincidencia SKU (solo texto / Lote Libre) —</option>
+                            {eligibleProducts.map((p) => {
+                              const bx = boxMap.get(p.boxId)?.codigo ?? '';
+                              return (
+                                <option key={p.id} value={p.id}>
+                                  [{bx}] {p.codigo} — {p.nombre} ({formatBsCompact(p.precioFinal)})
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setAiOrderDraft(null)}
+                  className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Descartar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApplyAiOrderDraft}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  Dar Visto Bueno y Llenar esta Venta
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
         <form
           id="create-sale-form"
           onSubmit={handleSubmit}
@@ -798,7 +1329,7 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                       ] as const
                     ).map((preset) => {
                       const isActive =
-                        preset.target === 0
+                        preset.label === 'Sin seña'
                           ? abonoMonto <= 0.009
                           : totalVenta > 0 && Math.abs(abonoMonto - preset.target) <= 0.05;
                       return (
@@ -916,6 +1447,7 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
             </div>
           </div>
         </form>
+        )}
 
         {/* Sticky Footer: always reachable on mobile & desktop without scrolling past items */}
         <div className="shrink-0 space-y-2.5 border-t border-slate-200 bg-white px-4 py-3 sm:px-6">

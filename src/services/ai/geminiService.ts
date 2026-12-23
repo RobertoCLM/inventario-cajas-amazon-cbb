@@ -957,3 +957,212 @@ Reglas obligatorias:
     ventas,
   };
 }
+
+export interface ClientOrderMatchItem {
+  selected: boolean;
+  textoOrigen: string;
+  cantidad: number;
+  productId: string | null;
+  confianza: MatchConfidence;
+  motivo: string;
+}
+
+export interface ClientOrderImportDraft {
+  sourceLabel: string;
+  resumen: string;
+  clienteDetectado: string;
+  telefonoDetectado: string;
+  fechaDetectada: string;
+  totalDetectado: number;
+  abonoDetectado: number | null;
+  metodoDetectado: PaymentMethod;
+  entregadoDetectado: boolean;
+  notasDetectadas: string;
+  items: ClientOrderMatchItem[];
+}
+
+/**
+ * 6. Reads a single client's order/purchase list from EITHER:
+ *    - a photo/image (handwritten paper list, WhatsApp screenshot, product photo), OR
+ *    - an Excel/CSV text dump extracted via SheetJS
+ *    and matches every item against the seller's eligible inventory + extracts client info.
+ */
+export async function parseClientOrderFromFile(params: {
+  apiKey: string;
+  sourceLabel: string;
+  imageDataUrl?: string;
+  spreadsheetText?: string;
+  boxes: Box[];
+  eligibleProducts: Product[];
+  knownClients: Array<{ cliente: string; telefono: string }>;
+}): Promise<ClientOrderImportDraft> {
+  const {
+    apiKey,
+    sourceLabel,
+    imageDataUrl,
+    spreadsheetText,
+    boxes,
+    eligibleProducts,
+    knownClients,
+  } = params;
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const boxMap = new Map(boxes.map((b) => [b.id, b.codigo]));
+
+  const catalogLines = eligibleProducts
+    .map((p) => {
+      const bx = boxMap.get(p.boxId) ?? '';
+      return `${p.id} | [${bx}] ${p.codigo} | ${p.nombre} | Cant:${p.cantidad} | ${p.estado} | Final:${p.precioFinal}Bs`;
+    })
+    .join('\n');
+
+  const clientLines = knownClients
+    .slice(0, 40)
+    .map((c) => `- ${c.cliente}${c.telefono ? ` (${c.telefono})` : ''}`)
+    .join('\n');
+
+  const prompt = `Eres un asistente comercial experto en Cochabamba, Bolivia (moneda Bs).
+El vendedor está creando UNA venta/combo/lote para un cliente y te pasó ${imageDataUrl ? 'una IMAGEN/FOTO (lista escrita a mano, captura de WhatsApp o foto)' : 'un archivo EXCEL / CSV'} con el pedido o lista de artículos del cliente.
+
+Cruza cada artículo mencionado contra el INVENTARIO DISPONIBLE del vendedor e identifica al cliente (si coincide con un cliente frecuente registrado, usa su nombre exacto).
+
+CLIENTES FRECUENTES REGISTRADOS:
+${clientLines || '(Ninguno todavía)'}
+
+INVENTARIO ELEGIBLE DEL VENDEDOR (ID | [CAJA] CODIGO | NOMBRE | Cant | ESTADO | PRECIO):
+${catalogLines || '(Sin ítems disponibles)'}
+
+${spreadsheetText ? `CONTENIDO DEL ARCHIVO EXCEL / CSV:\n${spreadsheetText.slice(0, 14000)}` : ''}
+
+Devuelve ÚNICAMENTE un JSON válido con esta estructura exacta:
+{
+  "resumen": "Resumen corto (máx 100 caracteres) de lo leído",
+  "clienteDetectado": "Nombre del cliente si figura (usa el nombre exacto de CLIENTES FRECUENTES si coincide; o cadena vacía si no aparece)",
+  "telefonoDetectado": "Teléfono/WhatsApp si figura, o cadena vacía",
+  "fechaDetectada": "YYYY-MM-DD (o ${todayIso} si no aparece)",
+  "totalDetectado": 0,
+  "abonoDetectado": null,
+  "metodoDetectado": "QR | Efectivo | Transferencia",
+  "entregadoDetectado": true,
+  "notasDetectadas": "Observaciones o acuerdos de pago del documento (máx 100 caracteres)",
+  "items": [
+    {
+      "textoOrigen": "Texto o fila original del artículo",
+      "cantidad": 1,
+      "productId": "ID exacto de la primera columna del inventario elegible si coincide, o null",
+      "confianza": "alta | media | ninguna",
+      "motivo": "Motivo corto (máx 55 caracteres)"
+    }
+  ]
+}
+
+Reglas:
+- Devuelve TODOS los artículos que figuren en la lista/foto/Excel.
+- Usa SOLO productId exactos que existan en INVENTARIO ELEGIBLE, o null si no coincide.
+- Si aparece un precio total negociado en la hoja/Excel, ponlo en totalDetectado; si no, pon 0 para que la app sume los precios de lista automáticamente.
+- Si menciona un pago parcial, adelanto o seña (ej. "dio 50", "seña 30"), pon ese monto numérico en abonoDetectado; si no menciona monto pagado, deja abonoDetectado en null.
+- Si menciona "reservado" o "apartado", pon entregadoDetectado = false.
+- Responde SOLO con el JSON.`;
+
+  const parts: GeminiPart[] = [{ text: prompt }];
+  if (imageDataUrl) {
+    const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if (!match) throw new Error('La imagen no tiene un formato válido.');
+    parts.push({
+      inline_data: {
+        mime_type: match[1],
+        data: match[2],
+      },
+    });
+  }
+
+  const rawText = await callGeminiApi({
+    apiKey,
+    expectJson: true,
+    contents: [{ role: 'user', parts }],
+  });
+
+  const cleaned = rawText
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  const parsed = JSON.parse(cleaned) as Partial<{
+    resumen: string;
+    clienteDetectado: string;
+    telefonoDetectado: string;
+    fechaDetectada: string;
+    totalDetectado: number;
+    abonoDetectado: number | null;
+    metodoDetectado: string;
+    entregadoDetectado: boolean;
+    notasDetectadas: string;
+    items: Array<{
+      textoOrigen?: string;
+      cantidad?: number;
+      productId?: string | null;
+      confianza?: string;
+      motivo?: string;
+    }>;
+  }>;
+
+  const validIds = new Set(eligibleProducts.map((p) => p.id));
+  const validMethods: PaymentMethod[] = ['QR', 'Efectivo', 'Transferencia'];
+  const metodoDetectado: PaymentMethod = validMethods.includes(
+    parsed.metodoDetectado as PaymentMethod
+  )
+    ? (parsed.metodoDetectado as PaymentMethod)
+    : 'QR';
+
+  const fechaDetectada =
+    typeof parsed.fechaDetectada === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(parsed.fechaDetectada.trim())
+      ? parsed.fechaDetectada.trim()
+      : todayIso;
+
+  const items: ClientOrderMatchItem[] = (parsed.items ?? []).map((it) => {
+    const pid = it.productId && validIds.has(it.productId) ? it.productId : null;
+    const conf: MatchConfidence =
+      pid && (it.confianza === 'alta' || it.confianza === 'media')
+        ? it.confianza
+        : pid
+          ? 'media'
+          : 'ninguna';
+    return {
+      selected: true,
+      textoOrigen: String(it.textoOrigen || 'Ítem detectado').trim(),
+      cantidad: Math.max(1, Math.round(Number(it.cantidad) || 1)),
+      productId: pid,
+      confianza: conf,
+      motivo: String(it.motivo || (pid ? 'Coincidencia IA' : 'Sin SKU en stock')).trim(),
+    };
+  });
+
+  // Auto-fill known client phone if AI matched client name without phone
+  const detectedName = String(parsed.clienteDetectado || '').trim();
+  const knownMatch = knownClients.find(
+    (c) => c.cliente.trim().toLowerCase() === detectedName.toLowerCase()
+  );
+
+  return {
+    sourceLabel,
+    resumen: String(
+      parsed.resumen || `Se detectaron ${items.length} artículo(s) desde ${sourceLabel}.`
+    ).trim(),
+    clienteDetectado: knownMatch?.cliente || detectedName,
+    telefonoDetectado: String(parsed.telefonoDetectado || '').trim() || knownMatch?.telefono || '',
+    fechaDetectada,
+    totalDetectado: round2(Math.max(0, Number(parsed.totalDetectado) || 0)),
+    abonoDetectado:
+      parsed.abonoDetectado !== null &&
+      parsed.abonoDetectado !== undefined &&
+      !Number.isNaN(Number(parsed.abonoDetectado))
+        ? round2(Math.max(0, Number(parsed.abonoDetectado)))
+        : null,
+    metodoDetectado,
+    entregadoDetectado: parsed.entregadoDetectado !== false,
+    notasDetectadas: String(parsed.notasDetectadas || '').trim(),
+    items,
+  };
+}
