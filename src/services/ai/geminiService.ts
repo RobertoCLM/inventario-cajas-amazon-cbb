@@ -8,7 +8,66 @@ import {
 } from '../../utils/businessRules';
 
 const GEMINI_KEY_STORAGE = 'amazon_cbb_gemini_api_key_v1';
-const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+const GEMINI_WORKING_MODEL_STORAGE = 'amazon_cbb_gemini_model_v1';
+const DEFAULT_GEMINI_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-3-flash-preview',
+  'gemini-2.5-pro',
+];
+
+function getCachedWorkingModel(): string | null {
+  try {
+    return window.localStorage.getItem(GEMINI_WORKING_MODEL_STORAGE) || null;
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedWorkingModel(model: string): void {
+  try {
+    window.localStorage.setItem(GEMINI_WORKING_MODEL_STORAGE, model);
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Dynamically discovers the best currently-active Gemini Flash/multimodal model
+ * available for the user's API key (future-proof against Google model retirements).
+ */
+async function discoverActiveGeminiModels(apiKey: string): Promise<string[]> {
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+    };
+    const candidates = (data.models ?? [])
+      .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
+      .map((m) => String(m.name || '').replace(/^models\//, ''))
+      .filter((name) => name.startsWith('gemini-') && !name.includes('embedding') && !name.includes('tts') && !name.includes('image-generation'));
+
+    // Prioritize latest flash models first (fast, free-tier friendly, multimodal)
+    const score = (name: string): number => {
+      let s = 0;
+      if (name.includes('flash')) s += 100;
+      if (name.includes('lite')) s -= 5;
+      if (name.includes('3.')) s += 40;
+      else if (name.includes('2.5')) s += 30;
+      else if (name.includes('2.0')) s -= 50;
+      if (name.includes('exp') || name.includes('thinking')) s -= 15;
+      if (name.includes('preview')) s -= 3;
+      return s;
+    };
+
+    return candidates.sort((a, b) => score(b) - score(a)).slice(0, 6);
+  } catch {
+    return [];
+  }
+}
 
 export function getSavedGeminiApiKey(): string {
   try {
@@ -44,6 +103,77 @@ interface GeminiContent {
   parts: GeminiPart[];
 }
 
+async function tryGeminiModel(
+  apiKey: string,
+  model: string,
+  params: {
+    contents: GeminiContent[];
+    systemInstruction?: string;
+    expectJson?: boolean;
+  }
+): Promise<{ ok: true; text: string } | { ok: false; retryable: boolean; error: Error }> {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const body: Record<string, unknown> = {
+    contents: params.contents,
+    generationConfig: {
+      temperature: params.expectJson ? 0.25 : 0.65,
+      ...(params.expectJson ? { responseMimeType: 'application/json' } : {}),
+    },
+  };
+  if (params.systemInstruction) {
+    body.systemInstruction = { parts: [{ text: params.systemInstruction }] };
+  }
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => res.statusText);
+    const lower = errText.toLowerCase();
+    const isModelUnavailable =
+      res.status === 404 ||
+      lower.includes('not found') ||
+      lower.includes('no longer available') ||
+      lower.includes('deprecated') ||
+      lower.includes('not supported for generatecontent');
+    if (isModelUnavailable) {
+      return {
+        ok: false,
+        retryable: true,
+        error: new Error(`Modelo ${model} no disponible: ${errText.slice(0, 140)}`),
+      };
+    }
+    return {
+      ok: false,
+      retryable: false,
+      error: new Error(`Gemini API (${res.status}): ${errText.slice(0, 220)}`),
+    };
+  }
+
+  const json = (await res.json()) as {
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string }> };
+    }>;
+  };
+
+  const text = json.candidates?.[0]?.content?.parts
+    ?.map((p) => p.text ?? '')
+    .join('')
+    .trim();
+
+  if (!text) {
+    return {
+      ok: false,
+      retryable: false,
+      error: new Error('Gemini no devolvió texto en la respuesta.'),
+    };
+  }
+  return { ok: true, text };
+}
+
 async function callGeminiApi(params: {
   apiKey: string;
   contents: GeminiContent[];
@@ -57,52 +187,36 @@ async function callGeminiApi(params: {
     );
   }
 
+  const cached = getCachedWorkingModel();
+  const initialQueue = Array.from(
+    new Set([...(cached ? [cached] : []), ...DEFAULT_GEMINI_MODELS])
+  );
+  const tried = new Set<string>();
   let lastError: Error | null = null;
 
-  for (const model of GEMINI_MODELS) {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const body: Record<string, unknown> = {
-      contents: params.contents,
-      generationConfig: {
-        temperature: params.expectJson ? 0.25 : 0.65,
-        ...(params.expectJson ? { responseMimeType: 'application/json' } : {}),
-      },
-    };
-    if (params.systemInstruction) {
-      body.systemInstruction = { parts: [{ text: params.systemInstruction }] };
+  for (const model of initialQueue) {
+    tried.add(model);
+    const res = await tryGeminiModel(apiKey, model, params);
+    if (res.ok) {
+      saveCachedWorkingModel(model);
+      return res.text;
     }
+    if (!res.retryable) throw res.error;
+    lastError = res.error;
+  }
 
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-
-    if (!res.ok) {
-      const errText = await res.text().catch(() => res.statusText);
-      // Try next fallback model if 404 or model-not-found
-      if (res.status === 404 || errText.toLowerCase().includes('not found')) {
-        lastError = new Error(`Modelo ${model} no disponible: ${errText.slice(0, 140)}`);
-        continue;
-      }
-      throw new Error(`Gemini API (${res.status}): ${errText.slice(0, 220)}`);
+  // Fallback: auto-discover active models directly from Gemini API for this key
+  const discovered = await discoverActiveGeminiModels(apiKey);
+  for (const model of discovered) {
+    if (tried.has(model)) continue;
+    tried.add(model);
+    const res = await tryGeminiModel(apiKey, model, params);
+    if (res.ok) {
+      saveCachedWorkingModel(model);
+      return res.text;
     }
-
-    const json = (await res.json()) as {
-      candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
-      }>;
-    };
-
-    const text = json.candidates?.[0]?.content?.parts
-      ?.map((p) => p.text ?? '')
-      .join('')
-      .trim();
-
-    if (!text) {
-      throw new Error('Gemini no devolvió texto en la respuesta.');
-    }
-    return text;
+    if (!res.retryable) throw res.error;
+    lastError = res.error;
   }
 
   throw lastError ?? new Error('No se pudo conectar con ningún modelo Gemini.');

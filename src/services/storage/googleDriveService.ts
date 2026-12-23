@@ -434,10 +434,23 @@ export async function uploadSinglePhotoToDrive(
   });
 }
 
+export function isDriveQuotaExceededError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  const lower = msg.toLowerCase();
+  return lower.includes('storage quota has been exceeded') || lower.includes('storagequotaexceeded');
+}
+
+export function formatDriveErrorMessage(err: unknown, fallback: string): string {
+  if (isDriveQuotaExceededError(err)) {
+    return 'El almacenamiento gratuito (15 GB) de esta cuenta de Google Drive está lleno. Libera espacio en drive.google.com/quota (vacía la Papelera de Drive/Fotos) para poder subir archivos o fotos nuevas desde esta cuenta.';
+  }
+  return err instanceof Error ? err.message : fallback;
+}
+
 /**
  * Bidirectional photo sync between local IndexedDB and Google Drive /Fotos/{boxCode}/:
  * 1. Downloads any photos present in Drive that are missing locally (e.g., snapped on phone or by Usuario 2).
- * 2. Uploads any local photos that are missing in Drive.
+ * 2. Uploads any local photos that are missing in Drive (gracefully tolerates storageQuotaExceeded on Usuario 2).
  */
 export async function syncPhotosBidirectionalWithDrive(
   accessToken: string,
@@ -445,7 +458,7 @@ export async function syncPhotosBidirectionalWithDrive(
   localPhotos: Map<string, StoredPhotoRecord>,
   onSaveLocalPhoto: (rec: StoredPhotoRecord) => Promise<void>,
   onProgress?: (done: number, total: number, phase: 'download' | 'upload') => void
-): Promise<{ downloaded: number; uploaded: number }> {
+): Promise<{ downloaded: number; uploaded: number; skippedUploads: number; quotaExceeded: boolean }> {
   const boxFolders = await listDriveSubfolders(accessToken, fotosRootFolderId);
   const remoteKeySet = new Set<string>();
   const toDownload: Array<{
@@ -496,27 +509,39 @@ export async function syncPhotosBidirectionalWithDrive(
   const toUpload = Array.from(localPhotos.values()).filter((rec) => !remoteKeySet.has(rec.key));
   const boxFolderCache = new Map<string, string>(boxFolders.map((bf) => [bf.name, bf.id]));
   let uploaded = 0;
+  let skippedUploads = 0;
+  let quotaExceeded = false;
 
   for (let i = 0; i < toUpload.length; i++) {
     const rec = toUpload[i];
-    let boxFolderId = boxFolderCache.get(rec.boxCode);
-    if (!boxFolderId) {
-      boxFolderId = await ensureDriveFolder(accessToken, rec.boxCode, fotosRootFolderId);
-      boxFolderCache.set(rec.boxCode, boxFolderId);
+    try {
+      let boxFolderId = boxFolderCache.get(rec.boxCode);
+      if (!boxFolderId) {
+        boxFolderId = await ensureDriveFolder(accessToken, rec.boxCode, fotosRootFolderId);
+        boxFolderCache.set(rec.boxCode, boxFolderId);
+      }
+      const blob = await (await fetch(rec.dataUrl)).blob();
+      await uploadBlobToDrive(accessToken, {
+        blob,
+        fileName: rec.fileName || `${rec.productCode}.webp`,
+        mimeType: blob.type || 'image/webp',
+        folderId: boxFolderId,
+        overwriteExisting: true,
+      });
+      uploaded++;
+      onProgress?.(uploaded, toUpload.length, 'upload');
+    } catch (err) {
+      if (isDriveQuotaExceededError(err)) {
+        quotaExceeded = true;
+        skippedUploads = toUpload.length - i;
+        break;
+      }
+      skippedUploads++;
+      console.warn(`No se pudo subir foto ${rec.key} a Drive:`, err);
     }
-    const blob = await (await fetch(rec.dataUrl)).blob();
-    await uploadBlobToDrive(accessToken, {
-      blob,
-      fileName: rec.fileName || `${rec.productCode}.webp`,
-      mimeType: blob.type || 'image/webp',
-      folderId: boxFolderId,
-      overwriteExisting: true,
-    });
-    uploaded++;
-    onProgress?.(uploaded, toUpload.length, 'upload');
   }
 
-  return { downloaded, uploaded };
+  return { downloaded, uploaded, skippedUploads, quotaExceeded };
 }
 
 const SYNC_STATE_FILENAME = 'cajas_amazon_cbb_sync.json';

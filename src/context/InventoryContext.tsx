@@ -42,6 +42,7 @@ import {
   clearPersistedGoogleSession,
   downloadDriveFileBlob,
   DriveFileItem,
+  formatDriveErrorMessage,
   getLastGoogleEmail,
   GoogleSession,
   listDriveFolderFiles,
@@ -1528,7 +1529,9 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const runBidirectionalPhotoSync = useCallback(
     async (session: GoogleSession) => {
-      if (!session.fotosFolderId) return { downloaded: 0, uploaded: 0 };
+      if (!session.fotosFolderId) {
+        return { downloaded: 0, uploaded: 0, skippedUploads: 0, quotaExceeded: false };
+      }
       const res = await syncPhotosBidirectionalWithDrive(
         session.accessToken,
         session.fotosFolderId,
@@ -1582,17 +1585,25 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setDriveExportables(files);
       }
       setDriveAutoSyncStatus('synced');
-      pushToast({
-        type: 'success',
-        title: 'Sincronización con Google Drive completada',
-        detail: `${dataUpdated ? 'Tablas actualizadas • ' : ''}${photoRes.downloaded} fotos descargadas, ${photoRes.uploaded} fotos subidas.`,
-      });
+      if (photoRes.quotaExceeded) {
+        pushToast({
+          type: 'warning',
+          title: 'Datos sincronizados — Google Drive de esta cuenta sin espacio',
+          detail: `Se actualizaron las tablas y se descargaron ${photoRes.downloaded} fotos, pero faltan subir ${photoRes.skippedUploads} fotos porque los 15 GB de esta cuenta están llenos (libera espacio en drive.google.com/quota).`,
+        });
+      } else {
+        pushToast({
+          type: 'success',
+          title: 'Sincronización con Google Drive completada',
+          detail: `${dataUpdated ? 'Tablas actualizadas • ' : ''}${photoRes.downloaded} fotos descargadas, ${photoRes.uploaded} fotos subidas.`,
+        });
+      }
     } catch (err) {
       setDriveAutoSyncStatus('error');
       pushToast({
         type: 'error',
         title: 'Error actualizando desde Google Drive',
-        detail: err instanceof Error ? err.message : 'Intenta nuevamente.',
+        detail: formatDriveErrorMessage(err, 'Intenta nuevamente.'),
       });
     } finally {
       setIsGoogleBusy(false);
@@ -1687,17 +1698,28 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         const photoRes = await runBidirectionalPhotoSync(session);
         setDriveAutoSyncStatus('synced');
 
-        pushToast({
-          type: 'success',
-          title: `Drive conectado (${session.user.email})`,
-          detail: `${syncNote} Fotos: ↓${photoRes.downloaded} / ↑${photoRes.uploaded}.`,
-        });
+        if (photoRes.quotaExceeded) {
+          pushToast({
+            type: 'warning',
+            title: `Drive conectado (${session.user.email}) — Almacenamiento lleno`,
+            detail: `${syncNote} Se descargaron ${photoRes.downloaded} fotos, pero Google bloqueó subir ${photoRes.skippedUploads} fotos nuevas porque los 15 GB de esta cuenta están llenos. Libera espacio en drive.google.com/quota.`,
+          });
+        } else {
+          pushToast({
+            type: 'success',
+            title: `Drive conectado (${session.user.email})`,
+            detail: `${syncNote} Fotos: ↓${photoRes.downloaded} / ↑${photoRes.uploaded}.`,
+          });
+        }
       } catch (err) {
         setDriveAutoSyncStatus('error');
         pushToast({
           type: 'error',
           title: 'No se pudo conectar con Google Drive',
-          detail: err instanceof Error ? err.message : 'Verifica tu Client ID y orígenes autorizados.',
+          detail: formatDriveErrorMessage(
+            err,
+            'Verifica tu Client ID y orígenes autorizados.'
+          ),
         });
       } finally {
         setIsGoogleBusy(false);
