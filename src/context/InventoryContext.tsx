@@ -410,17 +410,30 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
         }
 
-        const applyInvitePatch = (cfg: CloudSyncConfig): CloudSyncConfig =>
-          invite
+        const sanitizeClientId = (raw?: string): string => {
+          const cleaned = (raw ?? '').replace(/\s+/g, '');
+          if (!cleaned || !cleaned.endsWith('.apps.googleusercontent.com')) {
+            return DEFAULT_CLOUD_CONFIG.googleClientId;
+          }
+          return cleaned;
+        };
+
+        const applyInvitePatch = (cfg: CloudSyncConfig): CloudSyncConfig => {
+          const baseCfg: CloudSyncConfig = {
+            ...cfg,
+            googleClientId: sanitizeClientId(cfg.googleClientId),
+          };
+          return invite
             ? {
-                ...cfg,
-                googleClientId: invite.clientId,
+                ...baseCfg,
+                googleClientId: sanitizeClientId(invite.clientId),
                 driveFolderId: invite.driveFolderId,
-                spreadsheetId: invite.spreadsheetId || cfg.spreadsheetId,
-                driveRootFolderName: invite.driveRootFolderName || cfg.driveRootFolderName,
+                spreadsheetId: invite.spreadsheetId || baseCfg.spreadsheetId,
+                driveRootFolderName: invite.driveRootFolderName || baseCfg.driveRootFolderName,
                 autoSyncDrive: true,
               }
-            : cfg;
+            : baseCfg;
+        };
 
         if (savedState && savedState.products.length > 0) {
           const synced = syncProductsAndSales(savedState.products, savedState.sales ?? []);
