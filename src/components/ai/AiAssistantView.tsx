@@ -11,6 +11,7 @@ import {
   Loader2,
   Megaphone,
   MessageCircle,
+  NotebookPen,
   Send,
   Sparkles,
   Trash2,
@@ -27,6 +28,7 @@ import {
 interface AiAssistantViewProps {
   onQuickScanNewProduct: () => void;
   onOpenBulkUnpack: () => void;
+  onOpenHandwrittenSales: () => void;
 }
 
 const QUICK_ACTIONS: Array<{
@@ -87,6 +89,7 @@ const QUICK_ACTIONS: Array<{
 export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
   onQuickScanNewProduct,
   onOpenBulkUnpack,
+  onOpenHandwrittenSales,
 }) => {
   const { state, selectedBoxId, pushToast } = useInventory();
 
@@ -195,16 +198,24 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
         <div className="flex shrink-0 flex-wrap items-center gap-2 self-start sm:self-auto">
           <button
             type="button"
+            onClick={onOpenHandwrittenSales}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3 py-2.5 text-xs font-bold text-white ring-1 ring-white/25 backdrop-blur-sm transition hover:bg-white/25"
+          >
+            <NotebookPen className="h-4 w-4 text-emerald-300" />
+            Hoja de Ventas IA
+          </button>
+          <button
+            type="button"
             onClick={onOpenBulkUnpack}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3.5 py-2.5 text-xs font-bold text-white ring-1 ring-white/25 backdrop-blur-sm transition hover:bg-white/25"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3 py-2.5 text-xs font-bold text-white ring-1 ring-white/25 backdrop-blur-sm transition hover:bg-white/25"
           >
             <Camera className="h-4 w-4 text-amber-300" />
-            Desempaque Masivo (10–30 fotos)
+            Desempaque Masivo
           </button>
           <button
             type="button"
             onClick={onQuickScanNewProduct}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3.5 py-2.5 text-xs font-extrabold text-slate-950 shadow-md transition hover:bg-amber-300"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3 py-2.5 text-xs font-extrabold text-slate-950 shadow-md transition hover:bg-amber-300"
           >
             <Camera className="h-4 w-4" />
             Escanear 1 Foto

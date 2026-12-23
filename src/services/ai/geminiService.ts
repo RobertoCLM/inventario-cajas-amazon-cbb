@@ -715,3 +715,245 @@ Reglas:
     matches,
   };
 }
+
+export type MatchConfidence = 'alta' | 'media' | 'ninguna';
+
+export interface HandwrittenSaleItemDraft {
+  textoPapel: string;
+  cantidad: number;
+  productId: string | null; // Matched product ID from user's inventory, or null
+  confianza: MatchConfidence;
+  motivoCoincidencia: string;
+}
+
+export interface HandwrittenSaleDraft {
+  id: string;
+  selected: boolean;
+  fecha: string; // YYYY-MM-DD
+  cliente: string;
+  telefono: string;
+  items: HandwrittenSaleItemDraft[];
+  totalVenta: number;
+  montoPagado: number;
+  metodo: PaymentMethod;
+  entregado: boolean;
+  notas: string;
+  textoOriginalLinea: string;
+}
+
+export interface HandwrittenSalesParseResult {
+  resumenLectura: string;
+  ventas: HandwrittenSaleDraft[];
+}
+
+/**
+ * 5. Multimodal Handwritten Sales List Reader & Inventory Matcher.
+ * Reads a photo of a handwritten paper sales sheet/notebook and matches each
+ * written product against the user's real existing inventory for human approval
+ * before importing into Ventas_y_Abonos.
+ */
+export async function parseHandwrittenSalesSheet(params: {
+  apiKey: string;
+  imageDataUrl: string;
+  boxes: Box[];
+  products: Product[];
+}): Promise<HandwrittenSalesParseResult> {
+  const { apiKey, imageDataUrl, boxes, products } = params;
+  const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (!match) {
+    throw new Error('La imagen de la hoja no tiene un formato válido.');
+  }
+  const [, mimeType, base64Data] = match;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const boxMap = new Map(boxes.map((b) => [b.id, b.codigo]));
+
+  // Send compact catalog prioritizing Disponible / Reservado / Pago Parcial first, plus recent items
+  const sortedCatalog = [...products].sort((a, b) => {
+    const rank = (st: string) =>
+      st === 'Disponible' ? 0 : st === 'Reservado' ? 1 : st === 'Entregado (Pago Parcial)' ? 2 : 3;
+    return rank(a.estado) - rank(b.estado);
+  });
+
+  const catalogLines = sortedCatalog
+    .map((p) => {
+      const boxCode = boxMap.get(p.boxId) ?? '';
+      return `${p.id} | [${boxCode}] ${p.codigo} | ${p.nombre} | Cat:${p.categoria} | Cant:${p.cantidad} | ${p.estado} | Final:${p.precioFinal}Bs`;
+    })
+    .join('\n');
+
+  const prompt = `Eres un asistente experto en transcribir listas de ventas escritas a mano en papel o cuaderno en Cochabamba, Bolivia (moneda Bs) y cruzarlas con el inventario real del vendedor.
+
+Analiza cuidadosamente la foto adjunta de la hoja de ventas escrita a mano y empareja cada producto anotado con el inventario existente abajo.
+
+INVENTARIO ACTUAL DEL VENDEDOR (formato: ID | [CAJA] CODIGO | NOMBRE | Cat | Cant | ESTADO | PRECIO):
+${catalogLines || '(Sin productos en inventario)'}
+
+Devuelve ÚNICAMENTE un JSON válido con esta estructura exacta:
+{
+  "resumenLectura": "Resumen breve (máx 110 caracteres) de cuántas ventas se leyeron en la hoja",
+  "ventas": [
+    {
+      "fecha": "YYYY-MM-DD (usa la fecha escrita en la hoja o ${todayIso} si no aparece)",
+      "cliente": "Nombre del cliente anotado (o 'Cliente Mostrador' si no tiene nombre)",
+      "telefono": "Teléfono/WhatsApp si figura en la hoja, o cadena vacía",
+      "textoOriginalLinea": "Transcripción literal corta de esa línea del papel",
+      "items": [
+        {
+          "textoPapel": "Nombre del producto tal como está escrito a mano",
+          "cantidad": 1,
+          "productId": "ID exacto de la primera columna del inventario si coincide, o null si no existe en inventario",
+          "confianza": "alta | media | ninguna",
+          "motivoCoincidencia": "Motivo corto (máx 55 caracteres) de por qué coincide o por qué no"
+        }
+      ],
+      "totalVenta": 120,
+      "montoPagado": 120,
+      "metodo": "QR | Efectivo | Transferencia",
+      "entregado": true,
+      "notas": "Anotación extra del papel (ej. 'debe 70', 'paga viernes', 'reservado') o cadena vacía"
+    }
+  ]
+}
+
+Reglas obligatorias:
+- Si en una misma línea/cliente anotaron 2 o más artículos juntos (combo), agrégalos como múltiples objetos dentro de "items" de esa misma venta.
+- Si el papel dice "pagado", "cancelado", "ok", o solo muestra un monto sin decir "debe" / "seña" / "a cuenta" / "saldo", asume montoPagado = totalVenta y entregado = true.
+- Si dice "a cuenta X", "dio X", "seña X", "adelanto X", o "debe Y", calcula montoPagado correctamente (si dice "debe Y" y total T, entonces montoPagado = max(0, T - Y)).
+- Si dice "reservado" o "apartado", pon entregado = false.
+- Prioriza coincidir con productos que estén en estado "Disponible", "Reservado" o "Entregado (Pago Parcial)". Usa SOLO productId exactos de la lista de inventario, o null si no hay coincidencia real.
+- Si el papel menciona QR, metodo = "QR"; si dice transferencia/banco/ACH, metodo = "Transferencia"; en caso contrario metodo = "Efectivo".
+- Si el precio en papel no está escrito para una línea pero sí coincidió con un producto del inventario, sugiere su precio Final en totalVenta.
+- Responde SOLO con el JSON.`;
+
+  const rawText = await callGeminiApi({
+    apiKey,
+    expectJson: true,
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          { text: prompt },
+          {
+            inline_data: {
+              mime_type: mimeType,
+              data: base64Data,
+            },
+          },
+        ],
+      },
+    ],
+  });
+
+  const cleaned = rawText
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  const parsed = JSON.parse(cleaned) as {
+    resumenLectura?: string;
+    ventas?: Array<{
+      fecha?: string;
+      cliente?: string;
+      telefono?: string;
+      textoOriginalLinea?: string;
+      items?: Array<{
+        textoPapel?: string;
+        cantidad?: number;
+        productId?: string | null;
+        confianza?: string;
+        motivoCoincidencia?: string;
+      }>;
+      totalVenta?: number;
+      montoPagado?: number;
+      metodo?: string;
+      entregado?: boolean;
+      notas?: string;
+    }>;
+  };
+
+  const productById = new Map(products.map((p) => [p.id, p]));
+  const validMethods: PaymentMethod[] = ['QR', 'Efectivo', 'Transferencia'];
+
+  const ventas: HandwrittenSaleDraft[] = (parsed.ventas ?? []).map((v, idx) => {
+    const fecha =
+      typeof v.fecha === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.fecha.trim())
+        ? v.fecha.trim()
+        : todayIso;
+
+    const rawItems = Array.isArray(v.items) && v.items.length > 0
+      ? v.items
+      : [
+          {
+            textoPapel: v.textoOriginalLinea || 'Producto anotado en papel',
+            cantidad: 1,
+            productId: null,
+            confianza: 'ninguna',
+            motivoCoincidencia: 'Sin detalle de ítem',
+          },
+        ];
+
+    const items: HandwrittenSaleItemDraft[] = rawItems.map((it) => {
+      const validId = it.productId && productById.has(it.productId) ? it.productId : null;
+      const conf: MatchConfidence =
+        validId && (it.confianza === 'alta' || it.confianza === 'media')
+          ? it.confianza
+          : validId
+            ? 'media'
+            : 'ninguna';
+      return {
+        textoPapel: String(it.textoPapel || 'Ítem manuscrito').trim(),
+        cantidad: Math.max(1, Math.round(Number(it.cantidad) || 1)),
+        productId: validId,
+        confianza: conf,
+        motivoCoincidencia: String(
+          it.motivoCoincidencia || (validId ? 'Coincidencia detectada por IA' : 'No encontrado en inventario')
+        ).trim(),
+      };
+    });
+
+    const fallbackTotal = round2(
+      items.reduce((acc, it) => {
+        const prod = it.productId ? productById.get(it.productId) : undefined;
+        return acc + (prod ? prod.precioFinal * it.cantidad : 0);
+      }, 0)
+    );
+    const totalVenta = round2(
+      Math.max(0, Number(v.totalVenta) > 0 ? Number(v.totalVenta) : fallbackTotal)
+    );
+    const montoPagado = round2(
+      Math.max(
+        0,
+        v.montoPagado !== undefined && v.montoPagado !== null
+          ? Number(v.montoPagado) || 0
+          : totalVenta
+      )
+    );
+    const metodo: PaymentMethod = validMethods.includes(v.metodo as PaymentMethod)
+      ? (v.metodo as PaymentMethod)
+      : 'Efectivo';
+
+    return {
+      id: `hw-${Date.now()}-${idx}`,
+      selected: true,
+      fecha,
+      cliente: String(v.cliente || 'Cliente Mostrador').trim(),
+      telefono: String(v.telefono || '').trim(),
+      items,
+      totalVenta,
+      montoPagado,
+      metodo,
+      entregado: v.entregado !== false,
+      notas: String(v.notas || '').trim(),
+      textoOriginalLinea: String(v.textoOriginalLinea || '').trim(),
+    };
+  });
+
+  return {
+    resumenLectura: String(
+      parsed.resumenLectura ||
+        `Se detectaron ${ventas.length} venta(s) escritas a mano para revisar.`
+    ).trim(),
+    ventas,
+  };
+}

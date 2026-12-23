@@ -11,6 +11,7 @@ import {
   CreditCard,
   Edit3,
   MessageCircle,
+  NotebookPen,
   Plus,
   QrCode,
   Receipt,
@@ -33,6 +34,7 @@ import { PaymentQrReceiptModal } from './PaymentQrReceiptModal';
 
 interface SalesViewProps {
   onOpenNewSale: (clientPrefill?: { cliente: string; telefono: string }) => void;
+  onOpenHandwrittenSales: () => void;
 }
 
 const PAY_STATUS_BADGE: Record<SalePaymentStatus, string> = {
@@ -78,7 +80,10 @@ function buildWhatsAppReminderUrl(sale: Sale): string {
   return `https://wa.me/${phonePrefix}?text=${encodeURIComponent(msg)}`;
 }
 
-export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
+export const SalesView: React.FC<SalesViewProps> = ({
+  onOpenNewSale,
+  onOpenHandwrittenSales,
+}) => {
   const {
     state,
     selectedBoxId,
@@ -273,6 +278,15 @@ export const SalesView: React.FC<SalesViewProps> = ({ onOpenNewSale }) => {
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={onOpenHandwrittenSales}
+            title="Sube foto de tu lista de ventas escrita a mano en papel y revísala con IA antes de guardar"
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-bold text-violet-800 hover:bg-violet-100"
+          >
+            <NotebookPen className="h-4 w-4" />
+            Hoja de Ventas IA
+          </button>
           <button
             type="button"
             onClick={() => setQrModalOpen(true)}

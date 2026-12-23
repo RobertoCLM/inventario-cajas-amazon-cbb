@@ -14,6 +14,7 @@ import { AiAssistantView } from './components/ai/AiAssistantView';
 import { BulkUnpackModal } from './components/ai/BulkUnpackModal';
 import { PublicCatalogView } from './components/catalog/PublicCatalogView';
 import { CreateSaleModal } from './components/sales/CreateSaleModal';
+import { HandwrittenSalesModal } from './components/sales/HandwrittenSalesModal';
 
 const AppShell: React.FC = () => {
   const { activeTab, setActiveTab, isBooting, toasts, dismissToast } = useInventory();
@@ -30,6 +31,7 @@ const AppShell: React.FC = () => {
   const [catalogMode, setCatalogMode] = useState(urlCatalogParams.isExternal);
   const [saleModalOpen, setSaleModalOpen] = useState(false);
   const [bulkUnpackOpen, setBulkUnpackOpen] = useState(false);
+  const [handwrittenModalOpen, setHandwrittenModalOpen] = useState(false);
   const [preselectedSaleItems, setPreselectedSaleItems] = useState<string[]>([]);
   const [preselectedClient, setPreselectedClient] = useState<{
     cliente: string;
@@ -101,6 +103,7 @@ const AppShell: React.FC = () => {
                   onOpenNewSale={(clientPrefill) =>
                     handleOpenSaleModal([], clientPrefill ?? null)
                   }
+                  onOpenHandwrittenSales={() => setHandwrittenModalOpen(true)}
                 />
               )}
               {activeTab === 'boxes' && <BoxesView />}
@@ -109,6 +112,7 @@ const AppShell: React.FC = () => {
                 <AiAssistantView
                   onQuickScanNewProduct={handleQuickScanNewProduct}
                   onOpenBulkUnpack={() => setBulkUnpackOpen(true)}
+                  onOpenHandwrittenSales={() => setHandwrittenModalOpen(true)}
                 />
               )}
               {activeTab === 'cloud' && <CloudSyncView />}
@@ -130,6 +134,11 @@ const AppShell: React.FC = () => {
       <BulkUnpackModal
         open={bulkUnpackOpen}
         onClose={() => setBulkUnpackOpen(false)}
+      />
+
+      <HandwrittenSalesModal
+        open={handwrittenModalOpen}
+        onClose={() => setHandwrittenModalOpen(false)}
       />
 
       {/* Toast Stack — raised above mobile bottom bar */}
