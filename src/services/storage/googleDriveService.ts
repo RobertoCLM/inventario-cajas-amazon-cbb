@@ -634,7 +634,7 @@ export async function syncTablesToGoogleSheets(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        properties: { title: 'Inventario Cajas Amazon Cochabamba (Bs)' },
+        properties: { title: 'Inventario Amazing.Goldstore (Bs)' },
         sheets: GOOGLE_SHEETS_SCHEMA.tabs.map((t) => ({ properties: { title: t.name } })),
       }),
     });

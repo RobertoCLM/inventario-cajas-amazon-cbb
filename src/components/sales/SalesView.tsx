@@ -724,7 +724,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                       ? cleanDigits
                       : '';
                 const waUrl = `https://wa.me/${phonePrefix}?text=${encodeURIComponent(
-                  `Hola ${c.nombre}, ¿cómo estás? Te saludo de amazing.goldstore.${c.deudaActual > 0 ? ` Te recuerdo tu saldo acumulado de ${formatBs(c.deudaActual)}.` : ''}`
+                  `Hola ${c.nombre}, ¿cómo estás? Te saludo de Amazing.Goldstore.${c.deudaActual > 0 ? ` Te recuerdo tu saldo acumulado de ${formatBs(c.deudaActual)}.` : ''}`
                 )}`;
                 const reliability =
                   c.comprasCount === 0

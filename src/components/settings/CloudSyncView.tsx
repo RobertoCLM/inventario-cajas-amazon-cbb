@@ -491,7 +491,7 @@ export const CloudSyncView: React.FC = () => {
               >
                 console.cloud.google.com
               </a>{' '}
-              con tu cuenta de Google y crea un proyecto nuevo (ej. <em>amazing.goldstore</em>).
+              con tu cuenta de Google y crea un proyecto nuevo (ej. <em>Amazing.Goldstore</em>).
             </li>
             <li>
               En <strong>APIs y servicios → Biblioteca</strong>, habilita{' '}

@@ -187,7 +187,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
           </div>
           <div>
             <h1 className="text-lg font-extrabold tracking-tight text-slate-900">
-              Asistente IA — amazing.goldstore
+              Asistente IA — Amazing.Goldstore
             </h1>
             <p className="mt-0.5 text-xs text-slate-600">
               Escanea productos con tu cámara, genera anuncios para Facebook/WhatsApp y analiza la rentabilidad real de tus cajas en Bs.

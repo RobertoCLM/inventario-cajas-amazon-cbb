@@ -730,7 +730,7 @@ export function buildInventoryExcelBlob(params: {
   // 1. Resumen Sheet (corrected formulas & financial summary)
   const summary = computeBoxSummary(boxes, products, sales, selectedBoxId);
   const resumenRows = [
-    ['CONTROL DE INVENTARIO, VENTAS Y RENTABILIDAD — AMAZING.GOLDSTORE (COCHABAMBA, Bs)'],
+    ['CONTROL DE INVENTARIO, VENTAS Y RENTABILIDAD — Amazing.Goldstore (COCHABAMBA, Bs)'],
     [`Generado el ${new Date().toLocaleString('es-BO')}`],
     [],
     ['1. PARÁMETROS DE INVERSIÓN', '', '2. PROYECCIÓN Y RECUPERACIÓN REAL (LÓGICA CORREGIDA)', ''],

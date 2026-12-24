@@ -42,10 +42,13 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenQuickSale }) => {
         <div className="flex min-w-0 items-center gap-2">
           <div
             className="mac-squircle flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300 via-yellow-400 to-amber-600 text-slate-950 lg:hidden"
-            title="amazing.goldstore"
+            title="Amazing.Goldstore"
           >
             <Boxes className="h-4 w-4 stroke-[2.3]" />
           </div>
+          <span className="hidden text-xs font-extrabold tracking-tight text-slate-900 sm:inline lg:hidden">
+            Amazing.Goldstore
+          </span>
 
           <div className="mac-glass-subtle relative flex min-w-0 items-center rounded-xl transition focus-within:border-brand-400 focus-within:bg-white/90">
             <span className="hidden pl-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400 md:inline">

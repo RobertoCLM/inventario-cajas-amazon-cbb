@@ -33,7 +33,7 @@ export const PaymentQrModal: React.FC<PaymentQrModalProps> = ({ open, onClose })
       try {
         await nav.share({
           title: label,
-          text: `Aquí tienes mi QR para realizar el pago (${label}) — amazing.goldstore`,
+          text: `Aquí tienes mi QR para realizar el pago (${label}) — Amazing.Goldstore`,
           files: [file],
         });
         return;

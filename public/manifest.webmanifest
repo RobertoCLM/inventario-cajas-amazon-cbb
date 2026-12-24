@@ -1,7 +1,7 @@
 {
-  "name": "amazing.goldstore — Inventario y Rentabilidad (Bs)",
-  "short_name": "amazing.goldstore",
-  "description": "amazing.goldstore: gestión de cajas de liquidación en Cochabamba, Bolivia (Bs), ventas en combo, abonos, PDF Carta, IA Gemini y Google Drive.",
+  "name": "Amazing.Goldstore — Inventario y Rentabilidad (Bs)",
+  "short_name": "Amazing.Goldstore",
+  "description": "Amazing.Goldstore: gestión de cajas de liquidación en Cochabamba, Bolivia (Bs), ventas en combo, abonos, PDF Carta, IA Gemini y Google Drive.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

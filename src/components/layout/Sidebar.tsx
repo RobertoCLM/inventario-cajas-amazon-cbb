@@ -89,7 +89,7 @@ export const Sidebar: React.FC = () => {
           </div>
           <div className="min-w-0">
             <p className="truncate text-sm font-extrabold tracking-tight text-slate-900">
-              amazing.goldstore
+              Amazing.Goldstore
             </p>
             <p className="text-[11px] font-medium text-slate-500">Cochabamba, Bolivia • Bs</p>
           </div>

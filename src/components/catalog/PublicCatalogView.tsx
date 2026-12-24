@@ -83,7 +83,7 @@ export const PublicCatalogView: React.FC<PublicCatalogViewProps> = ({
         : '';
 
   const buildSingleWaLink = (nombre: string, codigo: string, precio: number) => {
-    const text = `Hola! Me interesa este producto del catálogo amazing.goldstore:\n• ${nombre} (${codigo}) — ${formatBsCompact(precio)}\n¿Sigue disponible en Cochabamba?`;
+    const text = `Hola! Me interesa este producto del catálogo Amazing.Goldstore:\n• ${nombre} (${codigo}) — ${formatBsCompact(precio)}\n¿Sigue disponible en Cochabamba?`;
     return `https://wa.me/${waPrefix}?text=${encodeURIComponent(text)}`;
   };
 
@@ -97,7 +97,7 @@ export const PublicCatalogView: React.FC<PublicCatalogViewProps> = ({
     const lines = cartProducts
       .map((p) => `• ${p.nombre} (${p.codigo}) — ${formatBsCompact(p.precioFinal)}`)
       .join('\n');
-    const text = `Hola! Quisiera consultar por estos ${cartProducts.length} productos del catálogo amazing.goldstore:\n${lines}\nTotal ref: ${formatBsCompact(cartTotal)}\n¿Podríamos coordinar precio combo y entrega en Cochabamba?`;
+    const text = `Hola! Quisiera consultar por estos ${cartProducts.length} productos del catálogo Amazing.Goldstore:\n${lines}\nTotal ref: ${formatBsCompact(cartTotal)}\n¿Podríamos coordinar precio combo y entrega en Cochabamba?`;
     return `https://wa.me/${waPrefix}?text=${encodeURIComponent(text)}`;
   };
 
@@ -137,7 +137,7 @@ export const PublicCatalogView: React.FC<PublicCatalogViewProps> = ({
       .join('\n');
 
     const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>Catálogo Disponible — amazing.goldstore</title>
+<title>Catálogo Disponible — Amazing.Goldstore</title>
 <style>body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a}
 header{background:linear-gradient(135deg,#0f172a,#1e3a8a);color:#fff;padding:24px 16px;text-align:center}
 header h1{margin:0;font-size:22px}header p{margin:6px 0 0;color:#cbd5e1;font-size:13px}
@@ -148,7 +148,7 @@ header h1{margin:0;font-size:22px}header p{margin:6px 0 0;color:#cbd5e1;font-siz
 h3{margin:0 0 6px;font-size:15px;line-height:1.3}p{margin:0 0 12px;font-size:12px;color:#475569;flex:1}
 .foot{display:flex;align-items:center;justify-content:space-between;border-top:1px solid #f1f5f9;padding-top:10px}
 .foot strong{font-size:18px;color:#1d4ed8}.foot a{background:#16a34a;color:#fff;text-decoration:none;padding:8px 12px;border-radius:10px;font-size:12px;font-weight:700}</style>
-</head><body><header><h1>Catálogo Disponible — amazing.goldstore</h1><p>Cochabamba, Bolivia • Precios en Bs • Pago en efectivo o QR</p></header><div class="grid">${cardsHtml}</div></body></html>`;
+</head><body><header><h1>Catálogo Disponible — Amazing.Goldstore</h1><p>Cochabamba, Bolivia • Precios en Bs • Pago en efectivo o QR</p></header><div class="grid">${cardsHtml}</div></body></html>`;
 
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     downloadBlobLocally(blob, `Catalogo_Cajas_Amazon_CBB_${new Date().toISOString().slice(0, 10)}.html`);
@@ -179,7 +179,7 @@ h3{margin:0 0 6px;font-size:15px;line-height:1.3}p{margin:0 0 12px;font-size:12p
             </div>
             <div>
               <h1 className="text-sm font-extrabold text-slate-900 sm:text-base">
-                Catálogo Disponible — amazing.goldstore
+                Catálogo Disponible — Amazing.Goldstore
               </h1>
               <p className="text-[11px] text-slate-500">
                 Cochabamba, Bolivia • {availableProducts.length} artículos disponibles • Moneda: Bs

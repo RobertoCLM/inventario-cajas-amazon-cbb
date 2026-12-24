@@ -25,7 +25,7 @@ function wrapText(
 }
 
 /**
- * Renders a crisp, WhatsApp-ready branded PNG receipt ("CAJAS AMAZON CBB") using HTML5 Canvas.
+ * Renders a crisp, WhatsApp-ready branded PNG receipt ("Amazing.Goldstore") using HTML5 Canvas.
  */
 export async function generateSaleReceiptPng(sale: Sale): Promise<{
   blob: Blob;
@@ -78,7 +78,7 @@ export async function generateSaleReceiptPng(sale: Sale): Promise<{
   ctx.textAlign = 'left';
   ctx.fillStyle = '#ffffff';
   ctx.font = '800 26px Inter, system-ui, sans-serif';
-  ctx.fillText('AMAZING.GOLDSTORE', padX + 74, 54);
+  ctx.fillText('Amazing.Goldstore', padX + 74, 54);
   ctx.fillStyle = '#cbd5e1';
   ctx.font = '500 14px Inter, system-ui, sans-serif';
   ctx.fillText('Nota de Entrega y Estado de Cuenta • Cochabamba, Bolivia (Bs)', padX + 74, 80);
@@ -279,7 +279,7 @@ export async function generateSaleReceiptPng(sale: Sale): Promise<{
   ctx.fillStyle = '#94a3b8';
   ctx.font = '500 12px Inter, system-ui, sans-serif';
   ctx.fillText(
-    'Gracias por tu preferencia — amazing.goldstore • Cochabamba, Bolivia',
+    'Gracias por tu preferencia — Amazing.Goldstore • Cochabamba, Bolivia',
     W / 2,
     Math.max(y + 14, H - 20)
   );
@@ -310,7 +310,7 @@ export function generateSaleReceiptPdf(sale: Sale): { blob: Blob; fileName: stri
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(14);
-  doc.text('AMAZING.GOLDSTORE — NOTA DE ENTREGA Y RECIBO', margin + 5, 22);
+  doc.text('Amazing.Goldstore — NOTA DE ENTREGA Y RECIBO', margin + 5, 22);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(203, 213, 225);

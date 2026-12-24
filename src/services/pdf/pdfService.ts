@@ -149,7 +149,7 @@ export async function generateInventoryPdfBlob(params: {
   doc.setFontSize(8.5);
   doc.setTextColor(203, 213, 225);
   doc.text(
-    `amazing.goldstore (Cochabamba, Bolivia)  •  Moneda: Bs  •  Formato: Carta Vertical  •  Fecha: ${todayDisplay}`,
+    `Amazing.Goldstore (Cochabamba, Bolivia)  •  Moneda: Bs  •  Formato: Carta Vertical  •  Fecha: ${todayDisplay}`,
     marginX + 4,
     24.5
   );
@@ -601,7 +601,7 @@ export async function generateInventoryPdfBlob(params: {
     doc.setFontSize(7.5);
     doc.setTextColor(100, 116, 139);
     doc.text(
-      `amazing.goldstore — Cochabamba, Bolivia (Moneda: Bs) • Impresión Carta Vertical`,
+      `Amazing.Goldstore — Cochabamba, Bolivia (Moneda: Bs) • Impresión Carta Vertical`,
       marginX,
       pageHeight - 6
     );
