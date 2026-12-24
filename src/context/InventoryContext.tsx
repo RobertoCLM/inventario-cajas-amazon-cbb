@@ -902,10 +902,14 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           ? prev.sales.find((s) => s.id === rawProduct.ventaId)
           : undefined;
         const nowIso = new Date().toISOString();
-        const { product, autoFixedReason } = enforceProductBusinessRules(
+        const { product: rawEnforced, autoFixedReason } = enforceProductBusinessRules(
           { ...rawProduct, updatedAt: nowIso },
           linkedSale
         );
+        const product: Product =
+          rawEnforced.estado === 'Disponible'
+            ? { ...rawEnforced, compradorNombre: undefined, compradorTelefono: undefined }
+            : rawEnforced;
 
         const exists = prev.products.some((p) => p.id === product.id);
         const nextProducts = exists
@@ -1468,6 +1472,8 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 ventaId: null,
                 estado: 'Disponible' as const,
                 precioVendidoReal: 0,
+                compradorNombre: undefined,
+                compradorTelefono: undefined,
                 updatedAt: nowIso,
               }
             : newItemIds.has(p.id)
@@ -2389,21 +2395,70 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           : p
       );
       const synced = syncProductsAndSales(updatedProducts, [...nextSalesToAdd, ...prev.sales]);
+
+      // Ensure every synced buyer is registered in the persistent Clients directory
+      const prevClients = prev.clients ?? [];
+      const knownKeys = new Set(prevClients.map((c) => c.nombre.trim().toLowerCase()));
+      const clientsToAdd: ClientRecord[] = [];
+      for (const s of nextSalesToAdd) {
+        const cleanName = s.cliente.trim();
+        const key = cleanName.toLowerCase();
+        if (cleanName && !knownKeys.has(key)) {
+          knownKeys.add(key);
+          clientsToAdd.push({
+            id: createId('cli'),
+            nombre: cleanName,
+            telefono: s.telefono.trim(),
+            updatedAt: nowIso,
+          });
+        }
+      }
+
       return {
         ...prev,
         updatedAt: nowIso,
         products: synced.products,
         sales: synced.sales,
+        clients: clientsToAdd.length > 0 ? [...clientsToAdd, ...prevClients] : prevClients,
       };
     });
 
-    pushToast({
-      type: 'success',
-      title: `✅ ${orphans.length} producto(s) sincronizados a Ventas y Abonos`,
-      detail: `Se crearon ${groups.size} registro(s) VTA-XXXX vinculados con sus clientes.`,
+    queueMicrotask(() => {
+      pushToast({
+        type: 'success',
+        title: `✅ ${orphans.length} producto(s) sincronizados a Ventas y Abonos`,
+        detail: `Se crearon ${groups.size} registro(s) VTA-XXXX vinculados con sus clientes.`,
+      });
     });
     return groups.size;
   }, [getDefaultCollectorName, pushToast]);
+
+  // Auto-sync any Stock product with buyer assigned + sale status that lacks a linked VTA-XXXX
+  const autoSyncingOrphansRef = useRef(false);
+  useEffect(() => {
+    if (isBooting || autoSyncingOrphansRef.current) return;
+    const hasOrphan = state.products.some(
+      (p) =>
+        !p.ventaId &&
+        Boolean(p.compradorNombre?.trim()) &&
+        (p.estado === 'Vendido (100% pagado)' ||
+          p.estado === 'Entregado (Pago Parcial)' ||
+          p.estado === 'Reservado')
+    );
+    if (!hasOrphan) return;
+    autoSyncingOrphansRef.current = true;
+    const timer = window.setTimeout(() => {
+      try {
+        syncOrphanStockBuyersToSales();
+      } finally {
+        autoSyncingOrphansRef.current = false;
+      }
+    }, 50);
+    return () => {
+      window.clearTimeout(timer);
+      autoSyncingOrphansRef.current = false;
+    };
+  }, [isBooting, state.products, syncOrphanStockBuyersToSales]);
 
   const updateSaleTotal = useCallback(
     (saleId: string, newTotalBs: number) => {
@@ -2883,6 +2938,8 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 ventaId: null,
                 estado: 'Disponible' as const,
                 precioVendidoReal: 0,
+                compradorNombre: undefined,
+                compradorTelefono: undefined,
                 updatedAt: nowIso,
               }
             : p

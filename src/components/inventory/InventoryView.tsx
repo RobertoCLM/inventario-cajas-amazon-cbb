@@ -1566,7 +1566,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       ) : (
         <div className="mac-glass overflow-hidden rounded-2xl">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1280px] border-collapse text-left text-xs">
+          <table className="w-full min-w-[1120px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-600">
                 <th className="w-9 px-3 py-3 text-center">
@@ -1574,18 +1574,20 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 </th>
                 <th className="px-3 py-3">Código</th>
                 <th className="px-3 py-3">Foto Producto</th>
-                <th className="min-w-[210px] px-3 py-3">Producto / Modelo</th>
-                <th className="min-w-[200px] px-3 py-3">Especificaciones</th>
+                <th className="min-w-[175px] px-3 py-3">Producto / Modelo</th>
+                <th className="min-w-[150px] max-w-[190px] px-3 py-3">Especificaciones</th>
                 <th className="px-3 py-3">Categoría</th>
                 <th className="px-2 py-3 text-center">Cant.</th>
                 <th className="px-2 py-3 text-right">P. Menor (Bs)</th>
                 <th className="px-2 py-3 text-right">P. Mayor (Bs)</th>
                 <th className="px-2 py-3 text-right">P. Final (Bs)</th>
-                <th className="min-w-[175px] px-3 py-3">Estado</th>
+                <th className="min-w-[165px] px-3 py-3">Estado</th>
                 <th className="px-2 py-3 text-right">Vendido Real (Bs)</th>
                 <th className="px-2 py-3 text-right">Costo Prorr. (Bs)</th>
                 <th className="px-2 py-3 text-right">Ganancia Neta (Bs)</th>
-                <th className="px-3 py-3 text-center">Acciones</th>
+                <th className="sticky right-0 z-10 bg-slate-50/95 px-2.5 py-3 text-center shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.10)] backdrop-blur-md">
+                  Acciones
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -1908,7 +1910,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                             <button
                               type="button"
                               onClick={() => setActiveTab('sales')}
-                              className={`inline-flex w-fit items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold ${STATUS_STYLE[p.estado]}`}
+                              className={`inline-flex w-fit items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1 text-[11px] font-bold ${STATUS_STYLE[p.estado]}`}
                               title="Gestionado automáticamente desde Ventas y Abonos"
                             >
                               <span>{p.estado}</span>
@@ -2139,7 +2141,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       </td>
 
                       {/* Actions */}
-                      <td className="whitespace-nowrap px-3 py-2.5 text-center">
+                      <td
+                        className={`sticky right-0 z-10 whitespace-nowrap px-2.5 py-2.5 text-center shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.10)] backdrop-blur-md ${
+                          isSelected ? 'bg-amber-50/95' : 'bg-white/95'
+                        }`}
+                      >
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
@@ -2213,7 +2219,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   >
                     {formatBs(totals.gananciaNeta)}
                   </td>
-                  <td />
+                  <td className="sticky right-0 z-10 bg-slate-50/95 shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.10)] backdrop-blur-md" />
                 </tr>
               </tfoot>
             )}
