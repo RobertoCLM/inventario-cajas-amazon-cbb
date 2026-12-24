@@ -1,13 +1,13 @@
 {
-  "name": "Cajas Amazon CBB — Inventario y Rentabilidad (Bs)",
-  "short_name": "Cajas CBB",
-  "description": "Gestión de cajas de liquidación de Amazon en Cochabamba, Bolivia (Bs), ventas en combo, abonos, PDF Carta, IA Gemini y Google Drive.",
+  "name": "amazing.goldstore — Inventario y Rentabilidad (Bs)",
+  "short_name": "amazing.goldstore",
+  "description": "amazing.goldstore: gestión de cajas de liquidación en Cochabamba, Bolivia (Bs), ventas en combo, abonos, PDF Carta, IA Gemini y Google Drive.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#f8fafc",
-  "theme_color": "#0f172a",
+  "background_color": "#e6ebf5",
+  "theme_color": "#f59e0b",
   "lang": "es-BO",
   "icons": [
     {

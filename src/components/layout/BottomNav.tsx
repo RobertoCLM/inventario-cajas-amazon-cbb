@@ -29,10 +29,10 @@ export const BottomNav: React.FC = () => {
   return (
     <nav
       aria-label="Navegación principal móvil"
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-white/80 bg-white/80 shadow-[0_-8px_30px_rgba(15,23,42,0.06)] backdrop-blur-2xl lg:hidden"
+      className="fixed inset-x-2.5 bottom-2 z-40 rounded-2xl border border-white/85 bg-white/72 shadow-[0_12px_32px_rgba(15,23,42,0.16),inset_0_1px_0_rgba(255,255,255,0.95)] backdrop-blur-2xl lg:hidden"
       style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
-      <div className="mx-auto grid max-w-lg grid-cols-6 px-1.5 py-1.5">
+      <div className="mx-auto grid max-w-lg grid-cols-6 px-1 py-1.5">
         {MOBILE_NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -43,24 +43,21 @@ export const BottomNav: React.FC = () => {
               onClick={() => setActiveTab(item.id)}
               className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 transition-all ${
                 active
-                  ? 'bg-brand-50 text-brand-700'
-                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                  ? 'bg-white/90 text-brand-700 shadow-sm ring-1 ring-slate-200/60'
+                  : 'text-slate-600 hover:bg-white/50 hover:text-slate-900'
               }`}
             >
-              {active && (
-                <span className="absolute top-0 h-0.5 w-6 rounded-full bg-brand-600" />
-              )}
               <div className="relative">
-                <Icon className={`h-[18px] w-[18px] ${active ? 'stroke-[2.25]' : 'stroke-[1.8]'}`} />
+                <Icon className={`h-[18px] w-[18px] ${active ? 'stroke-[2.3]' : 'stroke-[1.9]'}`} />
                 {item.id === 'sales' && pendingSalesCount > 0 && (
-                  <span className="absolute -right-2 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-extrabold text-white">
+                  <span className="absolute -right-2 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-extrabold text-white shadow-sm">
                     {pendingSalesCount}
                   </span>
                 )}
               </div>
               <span
                 className={`text-[10px] leading-tight ${
-                  active ? 'font-bold text-brand-700' : 'font-medium text-slate-500'
+                  active ? 'font-bold text-brand-700' : 'font-medium text-slate-600'
                 }`}
               >
                 {item.label}

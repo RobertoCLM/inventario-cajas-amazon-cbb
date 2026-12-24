@@ -63,7 +63,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, onClose }) => 
     if (nav.share && nav.canShare?.({ files: [file] })) {
       try {
         await nav.share({
-          title: `Recibo ${sale.id} — Cajas Amazon CBB`,
+          title: `Recibo ${sale.id} — amazing.goldstore`,
           text: `Recibo de ${sale.cliente} (${sale.id})`,
           files: [file],
         });

@@ -180,16 +180,16 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
   return (
     <div className="space-y-5">
       {/* Top Banner + Quick Scanner CTA */}
-      <div className="flex flex-col justify-between gap-4 rounded-2xl bg-gradient-to-r from-violet-900 via-indigo-900 to-slate-900 p-5 text-white shadow-lg sm:flex-row sm:items-center">
+      <div className="mac-glass flex flex-col justify-between gap-4 rounded-3xl bg-gradient-to-br from-violet-100/75 via-white/70 to-indigo-100/70 p-5 sm:flex-row sm:items-center">
         <div className="flex items-start gap-3">
-          <div className="rounded-xl bg-white/15 p-2.5 backdrop-blur-sm">
-            <Sparkles className="h-6 w-6 text-amber-300" />
+          <div className="mac-squircle rounded-2xl bg-gradient-to-br from-violet-500 to-fuchsia-600 p-2.5 text-white">
+            <Sparkles className="h-6 w-6" />
           </div>
           <div>
-            <h1 className="text-lg font-extrabold tracking-tight">
-              Asistente IA — Cajas Amazon Cochabamba
+            <h1 className="text-lg font-extrabold tracking-tight text-slate-900">
+              Asistente IA — amazing.goldstore
             </h1>
-            <p className="mt-0.5 text-xs text-indigo-100/85">
+            <p className="mt-0.5 text-xs text-slate-600">
               Escanea productos con tu cámara, genera anuncios para Facebook/WhatsApp y analiza la rentabilidad real de tus cajas en Bs.
             </p>
           </div>
@@ -199,17 +199,17 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
           <button
             type="button"
             onClick={onOpenHandwrittenSales}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3 py-2.5 text-xs font-bold text-white ring-1 ring-white/25 backdrop-blur-sm transition hover:bg-white/25"
+            className="mac-tile inline-flex items-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-800"
           >
-            <NotebookPen className="h-4 w-4 text-emerald-300" />
+            <NotebookPen className="h-4 w-4 text-emerald-600" />
             Hoja de Ventas IA
           </button>
           <button
             type="button"
             onClick={onOpenBulkUnpack}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3 py-2.5 text-xs font-bold text-white ring-1 ring-white/25 backdrop-blur-sm transition hover:bg-white/25"
+            className="mac-tile inline-flex items-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-800"
           >
-            <Camera className="h-4 w-4 text-amber-300" />
+            <Camera className="h-4 w-4 text-amber-500" />
             Desempaque Masivo
           </button>
           <button

@@ -58,22 +58,22 @@ export const ImportExportView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="mac-glass rounded-3xl p-5">
         <h1 className="text-lg font-extrabold text-slate-900">
           Importar Excel (.xlsx) y Exportables (Excel, PDF Carta Vertical y Google Drive)
         </h1>
         <p className="mt-1 text-xs text-slate-500">
           Importa tus libros de inventario con auditoría automática, descarga o imprime reportes en{' '}
           <strong>PDF Tamaño Carta Vertical (215,9 × 279,4 mm)</strong> o súbelos directo a tu carpeta{' '}
-          <code className="rounded bg-slate-100 px-1">Exportables/</code> en Google Drive.
+          <code className="rounded bg-white/70 px-1">Exportables/</code> en Google Drive.
         </p>
       </div>
 
       {/* PDF Carta Vertical Export Card */}
-      <div className="rounded-2xl border border-rose-200/80 bg-white p-5 shadow-sm">
+      <div className="mac-glass rounded-3xl border-rose-200/75 p-5">
         <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
           <div className="flex items-start gap-3">
-            <div className="rounded-xl bg-rose-100 p-2.5 text-rose-700">
+            <div className="mac-squircle rounded-2xl bg-gradient-to-br from-rose-400 to-pink-600 p-2.5 text-white">
               <FileText className="h-5 w-5" />
             </div>
             <div>

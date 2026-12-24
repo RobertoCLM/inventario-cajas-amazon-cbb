@@ -5,6 +5,7 @@ import {
   Check,
   CheckSquare,
   Clock,
+  Coins,
   Edit3,
   Flame,
   Globe,
@@ -14,12 +15,15 @@ import {
   Loader2,
   Megaphone,
   Percent,
+  PiggyBank,
   Plus,
   Search,
   ShoppingBag,
   Sparkles,
   Trash2,
+  TrendingUp,
   UserCheck,
+  Wallet,
   X,
 } from 'lucide-react';
 import { useInventory } from '../../context/InventoryContext';
@@ -870,113 +874,227 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         </div>
       </div>
 
-      {/* Compact Net Profit Summary Card — Real Sold (Primary) vs Projected (P. Final) */}
-      <div className="mac-glass rounded-2xl p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/10 px-2.5 py-0.5 text-[10px] font-bold text-indigo-700 ring-1 ring-indigo-200/70">
-              <Boxes className="h-3 w-3" />
-              {boxSummary.boxCodigo}
-            </span>
-            <h2 className="text-xs font-extrabold text-slate-800 sm:text-sm">
-              Resumen de Utilidad Neta — {boxSummary.totalItems} ítems ({boxSummary.totalUnidades} u.)
-            </h2>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span
-              className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ring-1 ${
-                boxSummary.utilidadNetaVendida >= 0
-                  ? 'bg-emerald-500/10 text-emerald-700 ring-emerald-300/70'
-                  : 'bg-rose-500/10 text-rose-700 ring-rose-300/70'
-              }`}
-            >
-              ROI Real {formatPct(boxSummary.roiVendidoPct)}
-            </span>
-            <span className="rounded-full bg-white/70 px-2 py-0.5 text-[10px] font-semibold text-slate-500 ring-1 ring-slate-200/70">
-              Proy. {formatPct(boxSummary.roiProyectadoPct)}
-            </span>
-          </div>
-        </div>
+      {/* Upgraded 6-Tile macOS Glass Net Profit Summary — Real Sold + Cobrado en Caja + Faltante */}
+      {(() => {
+        const faltanteCaja = round2(Math.max(0, boxSummary.costoBaseCaja - boxSummary.ingresoCobradoReal));
+        const hasCalle = boxSummary.porCobrarCalle > 0;
+        const recoveryPct = Math.min(100, Math.max(0, boxSummary.porcentajeRecuperacionReal));
+        const isRecovered = boxSummary.porcentajeRecuperacionReal >= 100;
 
-        <div className="mt-3 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-          {/* PRIMARY HIGHLIGHTED: Utilidad Neta Real (Vendido − Costo Caja) */}
-          <div
-            className={`rounded-2xl border px-3.5 py-2.5 backdrop-blur-md ${
-              boxSummary.utilidadNetaVendida >= 0
-                ? 'border-emerald-300/80 bg-gradient-to-br from-emerald-50/90 via-white/85 to-teal-50/75 shadow-sm ring-1 ring-emerald-200/70'
-                : 'border-rose-300/80 bg-gradient-to-br from-rose-50/90 via-white/85 to-amber-50/70 shadow-sm ring-1 ring-rose-200/70'
-            }`}
-          >
-            <span
-              className={`block text-[10px] font-extrabold uppercase tracking-wide ${
-                boxSummary.utilidadNetaVendida >= 0 ? 'text-emerald-700' : 'text-rose-700'
-              }`}
-            >
-              Utilidad Neta Real (Vendido)
-            </span>
-            <span
-              className={`mt-0.5 block text-base font-extrabold tracking-tight sm:text-lg ${
-                boxSummary.utilidadNetaVendida >= 0 ? 'text-emerald-800' : 'text-rose-700'
-              }`}
-            >
-              {formatBs(boxSummary.utilidadNetaVendida)}
-            </span>
-            <span className="block text-[10px] font-medium text-slate-600">
-              Vendido ({formatBsCompact(boxSummary.totalComprometidoVentas)}) − Costo ({formatBsCompact(boxSummary.costoBaseCaja)})
-            </span>
-            {boxSummary.porCobrarCalle > 0 && (
-              <span className="mt-0.5 block text-[10px] font-semibold text-emerald-700/85">
-                En mano: {formatBsCompact(boxSummary.utilidadRealEnMano)}
-              </span>
-            )}
-          </div>
+        return (
+          <div className="mac-glass rounded-3xl p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="mac-squircle inline-flex items-center gap-1 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 px-2.5 py-1 text-[11px] font-bold text-white">
+                  <Boxes className="h-3.5 w-3.5" />
+                  {boxSummary.boxCodigo}
+                </span>
+                <div>
+                  <h2 className="text-xs font-extrabold text-slate-900 sm:text-sm">
+                    Resumen de Utilidad Neta — {boxSummary.totalItems} ítems ({boxSummary.totalUnidades} u.)
+                  </h2>
+                  <p className="text-[10px] font-medium text-slate-500">
+                    Comparativa real (Vendido y Cobrado en Caja) frente al precio proyectado (P. Final)
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  className={`rounded-full px-3 py-1 text-[11px] font-extrabold ring-1 ${
+                    boxSummary.utilidadNetaVendida >= 0
+                      ? 'bg-emerald-500/15 text-emerald-800 ring-emerald-400/50'
+                      : 'bg-rose-500/15 text-rose-800 ring-rose-400/50'
+                  }`}
+                >
+                  ROI Real {formatPct(boxSummary.roiVendidoPct)}
+                </span>
+                <span className="rounded-full bg-white/75 px-2.5 py-1 text-[10px] font-bold text-slate-600 ring-1 ring-slate-200/80">
+                  Proy. {formatPct(boxSummary.roiProyectadoPct)}
+                </span>
+              </div>
+            </div>
 
-          <div className="mac-glass-subtle rounded-2xl px-3.5 py-2.5">
-            <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-500">
-              Total Vendido Real
-            </span>
-            <span className="mt-0.5 block text-sm font-extrabold text-slate-900 sm:text-base">
-              {formatBs(boxSummary.totalComprometidoVentas)}
-            </span>
-            <span className="block text-[10px] text-slate-500">
-              Cobrado: {formatBsCompact(boxSummary.ingresoCobradoReal)} • Recup.{' '}
-              {formatPct(boxSummary.porcentajeRecuperacionReal)}
-              {boxSummary.porCobrarCalle > 0
-                ? ` • Calle: ${formatBsCompact(boxSummary.porCobrarCalle)}`
-                : ''}
-            </span>
-          </div>
+            <div className="mt-3.5 grid grid-cols-2 gap-2.5 lg:grid-cols-3">
+              {/* 1. PRIMARY HIGHLIGHTED: Utilidad Neta Real (Vendido − Costo Caja) */}
+              <div
+                className={`mac-tile rounded-2xl p-3.5 ${
+                  boxSummary.utilidadNetaVendida >= 0
+                    ? 'border-emerald-300/85 bg-gradient-to-br from-emerald-50/90 via-white/80 to-teal-50/75 ring-1 ring-emerald-300/55'
+                    : 'border-rose-300/85 bg-gradient-to-br from-rose-50/90 via-white/80 to-amber-50/65 ring-1 ring-rose-300/55'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span
+                    className={`text-[10px] font-extrabold uppercase tracking-wider ${
+                      boxSummary.utilidadNetaVendida >= 0 ? 'text-emerald-800' : 'text-rose-800'
+                    }`}
+                  >
+                    Utilidad Neta Real (Vendido)
+                  </span>
+                  <span
+                    className={`mac-squircle flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br text-white ${
+                      boxSummary.utilidadNetaVendida >= 0
+                        ? 'from-emerald-400 to-teal-600'
+                        : 'from-rose-400 to-red-600'
+                    }`}
+                  >
+                    <TrendingUp className="h-3.5 w-3.5" />
+                  </span>
+                </div>
+                <span
+                  className={`mt-1 block text-lg font-extrabold tracking-tight sm:text-xl ${
+                    boxSummary.utilidadNetaVendida >= 0 ? 'text-emerald-800' : 'text-rose-700'
+                  }`}
+                >
+                  {formatBs(boxSummary.utilidadNetaVendida)}
+                </span>
+                <span className="block text-[10px] font-medium text-slate-600">
+                  Vendido ({formatBsCompact(boxSummary.totalComprometidoVentas)}) − Costo ({formatBsCompact(boxSummary.costoBaseCaja)})
+                </span>
+                {hasCalle && (
+                  <span className="mt-0.5 block text-[10px] font-bold text-emerald-700">
+                    En mano: {formatBsCompact(boxSummary.utilidadRealEnMano)}
+                  </span>
+                )}
+              </div>
 
-          <div className="mac-glass-subtle rounded-2xl px-3.5 py-2.5">
-            <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-500">
-              Costo de Caja
-            </span>
-            <span className="mt-0.5 block text-sm font-extrabold text-slate-800 sm:text-base">
-              {formatBs(boxSummary.costoBaseCaja)}
-            </span>
-            <span className="block text-[10px] text-slate-500">
-              Prom. {formatBs(boxSummary.costoUnitarioPromedio)}/u.
-            </span>
-          </div>
+              {/* 2. Cobrado Real en Caja */}
+              <div className="mac-tile rounded-2xl p-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">
+                    Cobrado Real en Caja
+                  </span>
+                  <span className="mac-squircle flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-green-600 text-white">
+                    <Wallet className="h-3.5 w-3.5" />
+                  </span>
+                </div>
+                <span className="mt-1 block text-lg font-extrabold tracking-tight text-slate-900 sm:text-xl">
+                  {formatBs(boxSummary.ingresoCobradoReal)}
+                </span>
+                <span className="block text-[10px] font-medium text-emerald-700">
+                  En mano • Recup. {formatPct(boxSummary.porcentajeRecuperacionReal)}
+                </span>
+              </div>
 
-          <div className="mac-glass-subtle rounded-2xl border-sky-200/70 px-3.5 py-2.5">
-            <span className="block text-[10px] font-bold uppercase tracking-wide text-sky-700">
-              Util. Proyectada (P. Final)
-            </span>
-            <span
-              className={`mt-0.5 block text-sm font-extrabold sm:text-base ${
-                boxSummary.utilidadNetaProyectada >= 0 ? 'text-sky-900' : 'text-rose-600'
-              }`}
-            >
-              {formatBs(boxSummary.utilidadNetaProyectada)}
-            </span>
-            <span className="block text-[10px] text-slate-500">
-              P. Final: {formatBsCompact(boxSummary.proyeccionPrecioFinal)} • ROI{' '}
-              {formatPct(boxSummary.roiProyectadoPct)}
-            </span>
+              {/* 3. Faltante (Por Cobrar en Calle / Recuperar Caja) */}
+              <div className="mac-tile rounded-2xl p-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-800">
+                    {hasCalle ? 'Faltante por Cobrar' : faltanteCaja > 0 ? 'Faltante de Caja' : 'Faltante'}
+                  </span>
+                  <span
+                    className={`mac-squircle flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br text-white ${
+                      hasCalle || faltanteCaja > 0
+                        ? 'from-amber-400 to-orange-500'
+                        : 'from-teal-400 to-emerald-500'
+                    }`}
+                  >
+                    <Coins className="h-3.5 w-3.5" />
+                  </span>
+                </div>
+                <span
+                  className={`mt-1 block text-lg font-extrabold tracking-tight sm:text-xl ${
+                    hasCalle || faltanteCaja > 0 ? 'text-amber-900' : 'text-emerald-700'
+                  }`}
+                >
+                  {formatBs(hasCalle ? boxSummary.porCobrarCalle : faltanteCaja)}
+                </span>
+                <span className="block text-[10px] font-medium text-slate-500">
+                  {hasCalle
+                    ? faltanteCaja > 0
+                      ? `Falta recuperar caja: ${formatBsCompact(faltanteCaja)}`
+                      : '¡Costo de caja recuperado!'
+                    : faltanteCaja > 0
+                      ? 'Por cobrar en calle: Bs 0'
+                      : '¡Caja 100% recuperada y sin saldos!'}
+                </span>
+              </div>
+
+              {/* 4. Total Vendido Real */}
+              <div className="mac-tile rounded-2xl p-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-brand-700">
+                    Total Vendido Real
+                  </span>
+                  <span className="mac-squircle flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 to-blue-600 text-white">
+                    <ShoppingBag className="h-3.5 w-3.5" />
+                  </span>
+                </div>
+                <span className="mt-1 block text-base font-extrabold text-slate-900 sm:text-lg">
+                  {formatBs(boxSummary.totalComprometidoVentas)}
+                </span>
+                <span className="block text-[10px] text-slate-500">
+                  Cobrado + Por cobrar
+                </span>
+              </div>
+
+              {/* 5. Costo de Caja */}
+              <div className="mac-tile rounded-2xl p-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    Costo de Caja
+                  </span>
+                  <span className="mac-squircle flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-slate-500 to-slate-700 text-white">
+                    <PiggyBank className="h-3.5 w-3.5" />
+                  </span>
+                </div>
+                <span className="mt-1 block text-base font-extrabold text-slate-800 sm:text-lg">
+                  {formatBs(boxSummary.costoBaseCaja)}
+                </span>
+                <span className="block text-[10px] text-slate-500">
+                  Prom. {formatBs(boxSummary.costoUnitarioPromedio)}/u.
+                </span>
+              </div>
+
+              {/* 6. Utilidad Proyectada (P. Final) */}
+              <div className="mac-tile rounded-2xl p-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-violet-700">
+                    Util. Proyectada (P. Final)
+                  </span>
+                  <span className="mac-squircle flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-400 to-purple-600 text-white">
+                    <Sparkles className="h-3.5 w-3.5" />
+                  </span>
+                </div>
+                <span
+                  className={`mt-1 block text-base font-extrabold sm:text-lg ${
+                    boxSummary.utilidadNetaProyectada >= 0 ? 'text-violet-900' : 'text-rose-600'
+                  }`}
+                >
+                  {formatBs(boxSummary.utilidadNetaProyectada)}
+                </span>
+                <span className="block text-[10px] text-slate-500">
+                  P. Final: {formatBsCompact(boxSummary.proyeccionPrecioFinal)} • ROI{' '}
+                  {formatPct(boxSummary.roiProyectadoPct)}
+                </span>
+              </div>
+            </div>
+
+            {/* Slim Translucent Recovery Progress Bar */}
+            <div className="mt-3.5 rounded-xl bg-slate-900/[0.04] px-3 py-2 ring-1 ring-white/70">
+              <div className="flex items-center justify-between text-[11px] font-semibold">
+                <span className="text-slate-600">Recuperación Real en Caja</span>
+                <span className={isRecovered ? 'text-emerald-700 font-extrabold' : 'text-amber-800 font-extrabold'}>
+                  {formatPct(boxSummary.porcentajeRecuperacionReal)}
+                  {isRecovered
+                    ? ` • Superávit: +${formatBsCompact(boxSummary.utilidadRealEnMano)}`
+                    : ` • Falta: ${formatBsCompact(faltanteCaja)}`}
+                </span>
+              </div>
+              <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-900/10">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    isRecovered
+                      ? 'bg-gradient-to-r from-emerald-400 to-teal-500'
+                      : 'bg-gradient-to-r from-sky-400 via-indigo-400 to-amber-400'
+                  }`}
+                  style={{ width: `${recoveryPct}%` }}
+                />
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
+        );
+      })()}
 
       {/* Cards View (Mobile-first crisp cards) OR Full 13-Column Table */}
       {viewMode === 'cards' ? (
@@ -1022,10 +1140,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 return (
                   <div
                     key={p.id}
-                    className={`flex flex-col rounded-2xl border bg-white p-3.5 shadow-sm transition ${
-                      isSelected
-                        ? 'border-amber-400 bg-amber-50/30 ring-1 ring-amber-400'
-                        : 'border-slate-200'
+                    className={`mac-tile flex flex-col rounded-2xl p-3.5 ${
+                      isSelected ? 'border-amber-400 bg-amber-50/50 ring-1 ring-amber-400' : ''
                     }`}
                   >
                     <div className="flex gap-3">

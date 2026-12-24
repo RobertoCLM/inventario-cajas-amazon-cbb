@@ -131,7 +131,7 @@ export const CloudSyncView: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Live Google Account Connection Card */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="mac-glass rounded-3xl p-5">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div className="flex items-center gap-3">
             {googleSession?.user.picture ? (
@@ -141,7 +141,7 @@ export const CloudSyncView: React.FC = () => {
                 className="h-11 w-11 rounded-full ring-2 ring-emerald-400"
               />
             ) : (
-              <div className="rounded-xl bg-brand-100 p-2.5 text-brand-700">
+              <div className="mac-squircle rounded-2xl bg-gradient-to-br from-cyan-400 to-sky-600 p-2.5 text-white">
                 <Cloud className="h-6 w-6" />
               </div>
             )}
@@ -491,7 +491,7 @@ export const CloudSyncView: React.FC = () => {
               >
                 console.cloud.google.com
               </a>{' '}
-              con tu cuenta de Google y crea un proyecto nuevo (ej. <em>Cajas Amazon CBB</em>).
+              con tu cuenta de Google y crea un proyecto nuevo (ej. <em>amazing.goldstore</em>).
             </li>
             <li>
               En <strong>APIs y servicios → Biblioteca</strong>, habilita{' '}

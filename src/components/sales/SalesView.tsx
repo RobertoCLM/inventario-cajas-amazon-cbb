@@ -529,7 +529,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
       </div>
 
       {/* Sub-view Switcher: Operaciones | Clientes (CRM) | Arqueo de Caja */}
-      <div className="inline-flex max-w-full items-center overflow-x-auto rounded-xl border border-slate-200 bg-slate-100 p-1">
+      <div className="mac-segment inline-flex max-w-full items-center overflow-x-auto rounded-2xl p-1">
         {(
           [
             ['operaciones', `Operaciones (${state.sales.length})`],
@@ -553,11 +553,13 @@ export const SalesView: React.FC<SalesViewProps> = ({
       </div>
 
       {/* KPI Strip — compact 3-col on mobile so sales appear above the fold */}
-      <div className="grid grid-cols-3 gap-2 sm:gap-4">
-        <div className="mac-glass rounded-2xl p-2.5 sm:p-4">
-          <div className="flex items-center justify-between text-[10px] font-semibold uppercase text-slate-500 sm:text-xs">
+      <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
+        <div className="mac-tile rounded-2xl p-3 sm:p-4">
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase text-slate-500 sm:text-xs">
             <span className="truncate">Total Ventas</span>
-            <ShoppingBag className="hidden h-4 w-4 shrink-0 text-brand-600 sm:block" />
+            <span className="mac-squircle hidden h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 to-blue-600 text-white sm:flex">
+              <ShoppingBag className="h-3.5 w-3.5" />
+            </span>
           </div>
           <p className="mt-1 text-sm font-extrabold text-slate-900 sm:mt-2 sm:text-2xl">
             <span className="sm:hidden">{formatBsCompact(metrics.totalVendido)}</span>
@@ -568,10 +570,12 @@ export const SalesView: React.FC<SalesViewProps> = ({
           </p>
         </div>
 
-        <div className="mac-glass rounded-2xl border-emerald-200/80 bg-emerald-50/45 p-2.5 sm:p-4">
-          <div className="flex items-center justify-between text-[10px] font-semibold uppercase text-emerald-700 sm:text-xs">
+        <div className="mac-tile rounded-2xl border-emerald-200/80 bg-gradient-to-br from-emerald-50/80 via-white/75 to-teal-50/55 p-3 sm:p-4">
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase text-emerald-700 sm:text-xs">
             <span className="truncate">Cobrado</span>
-            <Wallet className="hidden h-4 w-4 shrink-0 text-emerald-600 sm:block" />
+            <span className="mac-squircle hidden h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 text-white sm:flex">
+              <Wallet className="h-3.5 w-3.5" />
+            </span>
           </div>
           <p className="mt-1 text-sm font-extrabold text-emerald-800 sm:mt-2 sm:text-2xl">
             <span className="sm:hidden">{formatBsCompact(metrics.totalPagado)}</span>
@@ -582,10 +586,12 @@ export const SalesView: React.FC<SalesViewProps> = ({
           </p>
         </div>
 
-        <div className="mac-glass rounded-2xl border-amber-200/80 bg-amber-50/45 p-2.5 sm:p-4">
-          <div className="flex items-center justify-between text-[10px] font-semibold uppercase text-amber-800 sm:text-xs">
+        <div className="mac-tile rounded-2xl border-amber-200/80 bg-gradient-to-br from-amber-50/80 via-white/75 to-orange-50/55 p-3 sm:p-4">
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase text-amber-800 sm:text-xs">
             <span className="truncate">Por Cobrar</span>
-            <Coins className="hidden h-4 w-4 shrink-0 text-amber-600 sm:block" />
+            <span className="mac-squircle hidden h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-white sm:flex">
+              <Coins className="h-3.5 w-3.5" />
+            </span>
           </div>
           <p className="mt-1 text-sm font-extrabold text-amber-900 sm:mt-2 sm:text-2xl">
             <span className="sm:hidden">{formatBsCompact(metrics.saldoPendiente)}</span>
@@ -718,7 +724,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                       ? cleanDigits
                       : '';
                 const waUrl = `https://wa.me/${phonePrefix}?text=${encodeURIComponent(
-                  `Hola ${c.nombre}, ¿cómo estás? Te saludo de Cajas Amazon CBB.${c.deudaActual > 0 ? ` Te recuerdo tu saldo acumulado de ${formatBs(c.deudaActual)}.` : ''}`
+                  `Hola ${c.nombre}, ¿cómo estás? Te saludo de amazing.goldstore.${c.deudaActual > 0 ? ` Te recuerdo tu saldo acumulado de ${formatBs(c.deudaActual)}.` : ''}`
                 )}`;
                 const reliability =
                   c.comprasCount === 0

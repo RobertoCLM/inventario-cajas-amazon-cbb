@@ -493,12 +493,12 @@ export const DashboardView: React.FC = () => {
       {/* Primary KPI Grid */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {/* KPI 1: Total Ítems */}
-        <div className="mac-glass rounded-2xl p-5">
+        <div className="mac-tile rounded-2xl p-5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
               Total Ítems / Unidades
             </span>
-            <div className="rounded-xl bg-sky-50 p-2 text-sky-600">
+            <div className="mac-squircle rounded-xl bg-gradient-to-br from-sky-400 to-blue-600 p-2 text-white">
               <Package className="h-5 w-5" />
             </div>
           </div>
@@ -525,12 +525,12 @@ export const DashboardView: React.FC = () => {
         </div>
 
         {/* KPI 2: Costo Base Caja */}
-        <div className="mac-glass rounded-2xl p-5">
+        <div className="mac-tile rounded-2xl p-5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
               Costo Base Caja
             </span>
-            <div className="rounded-xl bg-slate-100 p-2 text-slate-700">
+            <div className="mac-squircle rounded-xl bg-gradient-to-br from-slate-500 to-slate-700 p-2 text-white">
               <PiggyBank className="h-5 w-5" />
             </div>
           </div>
@@ -550,12 +550,12 @@ export const DashboardView: React.FC = () => {
         </div>
 
         {/* KPI 3: Ingreso Cobrado Real (en mano) */}
-        <div className="mac-glass rounded-2xl border-emerald-200/80 bg-emerald-50/45 p-5">
+        <div className="mac-tile rounded-2xl border-emerald-200/80 bg-gradient-to-br from-emerald-50/75 via-white/75 to-teal-50/55 p-5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
+            <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">
               Ingreso Cobrado Real (En Mano)
             </span>
-            <div className="rounded-xl bg-emerald-100 p-2 text-emerald-700">
+            <div className="mac-squircle rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 p-2 text-white">
               <Wallet className="h-5 w-5" />
             </div>
           </div>
@@ -570,13 +570,13 @@ export const DashboardView: React.FC = () => {
         {/* KPI 4: Por Cobrar en la Calle */}
         <div
           onClick={() => setActiveTab('sales')}
-          className="mac-glass cursor-pointer rounded-2xl border-amber-200/80 bg-amber-50/45 p-5 transition hover:border-amber-300 hover:bg-amber-50/70"
+          className="mac-tile cursor-pointer rounded-2xl border-amber-200/85 bg-gradient-to-br from-amber-50/75 via-white/75 to-orange-50/50 p-5"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-amber-800">
+            <span className="text-xs font-bold uppercase tracking-wider text-amber-800">
               Por Cobrar en la Calle (Saldos)
             </span>
-            <div className="rounded-xl bg-amber-100 p-2 text-amber-700">
+            <div className="mac-squircle rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 p-2 text-white">
               <Coins className="h-5 w-5" />
             </div>
           </div>
@@ -593,12 +593,12 @@ export const DashboardView: React.FC = () => {
         </div>
 
         {/* KPI 5: Proyecciones Comparadas */}
-        <div className="mac-glass rounded-2xl p-5">
+        <div className="mac-tile rounded-2xl p-5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
               Proyección: Rápida vs. Face vs. Final
             </span>
-            <div className="rounded-xl bg-brand-50 p-2 text-brand-600">
+            <div className="mac-squircle rounded-xl bg-gradient-to-br from-indigo-400 to-violet-600 p-2 text-white">
               <TrendingUp className="h-5 w-5" />
             </div>
           </div>
@@ -644,10 +644,10 @@ export const DashboardView: React.FC = () => {
               Utilidad Neta Real (Vendido)
             </span>
             <div
-              className={`rounded-xl p-2 ${
+              className={`mac-squircle rounded-xl bg-gradient-to-br p-2 text-white ${
                 kpi.utilidadNetaVendida >= 0
-                  ? 'bg-emerald-100/80 text-emerald-700'
-                  : 'bg-rose-100/80 text-rose-700'
+                  ? 'from-emerald-400 to-teal-600'
+                  : 'from-rose-400 to-red-600'
               }`}
             >
               {kpi.utilidadNetaVendida >= 0 ? (

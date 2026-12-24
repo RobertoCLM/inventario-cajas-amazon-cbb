@@ -136,13 +136,13 @@ export const BoxesView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center">
+      <div className="mac-glass flex flex-col justify-between gap-3 rounded-3xl p-5 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-lg font-extrabold text-slate-900">
-            Comparativo Multi-Caja (CAJA-01, CAJA-02-11, CAJA-03-12)
+            Cajas y Lotes (CAJA-01, CAJA-02-11, CAJA-03-12)
           </h1>
           <p className="text-xs text-slate-500">
-            Evalúa inversión, proyecciones Rápida vs. Face vs. Final, Utilidad Neta Proyectada corregida y % de recuperación real por lote.
+            Evalúa inversión, proyecciones Rápida vs. Face vs. Final, Utilidad Neta Real y % de recuperación por lote.
           </p>
         </div>
         <button
@@ -154,7 +154,7 @@ export const BoxesView: React.FC = () => {
       </div>
 
       {/* Comparative Chart */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="mac-glass rounded-3xl p-5">
         <h2 className="mb-1 text-sm font-bold text-slate-900">
           Inversión vs. Utilidad Proyectada vs. Dinero Cobrado Real por Caja
         </h2>
