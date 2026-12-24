@@ -188,6 +188,16 @@ interface InventoryContextValue {
   deletePaymentFromSale: (saleId: string, paymentId: string) => void;
   toggleSaleDelivered: (saleId: string, entregado: boolean) => void;
   deleteSale: (saleId: string) => void;
+  updateSaleTotal: (saleId: string, newTotalBs: number) => void;
+  mergeSalesIntoLote: (payload: {
+    saleIds: string[];
+    cliente: string;
+    telefono: string;
+    totalVenta: number;
+    fechaProximoPago?: string;
+    entregado: boolean;
+    notas?: string;
+  }) => Sale | null;
   updateSaleBuyer: (saleId: string, cliente: string, telefono?: string) => void;
   unlinkProductFromSale: (productId: string) => void;
 
@@ -1808,6 +1818,255 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [pushToast]
   );
 
+  const updateSaleTotal = useCallback(
+    (saleId: string, newTotalBs: number) => {
+      const cleanTotal = round2(Math.max(0, Number(newTotalBs) || 0));
+      if (cleanTotal <= 0) return;
+      const nowIso = new Date().toISOString();
+      setState((prev) => {
+        const target = prev.sales.find((s) => s.id === saleId);
+        if (!target) return prev;
+        const isLoteLibre = target.tipoVenta === 'lote_libre' || target.items.length === 0;
+        const reallocatedItems = isLoteLibre
+          ? []
+          : allocateComboPrices(
+              target.items.map((it) => ({
+                productId: it.productId,
+                boxId: it.boxId,
+                codigo: it.codigo,
+                nombre: it.nombre,
+                cantidad: it.cantidad,
+                precioLista: it.precioLista,
+              })),
+              cleanTotal
+            );
+        const updatedSale = recalculateSale({
+          ...target,
+          items: reallocatedItems,
+          totalVenta: cleanTotal,
+          updatedAt: nowIso,
+        });
+        if (updatedSale.estadoPago === 'Pagado 100%') {
+          updatedSale.fechaProximoPago = undefined;
+        }
+        const affectedIds = new Set(reallocatedItems.map((i) => i.productId));
+        const stampedProducts = prev.products.map((p) =>
+          affectedIds.has(p.id) ? { ...p, updatedAt: nowIso } : p
+        );
+        const nextSales = prev.sales.map((s) => (s.id === saleId ? updatedSale : s));
+        const synced = syncProductsAndSales(stampedProducts, nextSales);
+        pushToast({
+          type: 'success',
+          title: `Precio final actualizado en ${saleId}: ${formatBsCompact(cleanTotal)}`,
+          detail: `Pagado: ${formatBsCompact(updatedSale.totalPagado)} • Saldo: ${formatBsCompact(updatedSale.saldoPendiente)}`,
+        });
+        return {
+          ...prev,
+          updatedAt: nowIso,
+          products: synced.products,
+          sales: synced.sales,
+        };
+      });
+    },
+    [pushToast]
+  );
+
+  const mergeSalesIntoLote = useCallback(
+    (payload: {
+      saleIds: string[];
+      cliente: string;
+      telefono: string;
+      totalVenta: number;
+      fechaProximoPago?: string;
+      entregado: boolean;
+      notas?: string;
+    }): Sale | null => {
+      const uniqueIds = Array.from(new Set(payload.saleIds));
+      if (uniqueIds.length < 2) return null;
+
+      const selectedSales = stateRef.current.sales.filter((s) => uniqueIds.includes(s.id));
+      if (selectedSales.length < 2) return null;
+
+      const nowIso = new Date().toISOString();
+      const todayIso = nowIso.slice(0, 10);
+
+      // Combine all SKU items (deduped by productId)
+      const itemMap = new Map<
+        string,
+        {
+          productId: string;
+          boxId: string;
+          codigo: string;
+          nombre: string;
+          cantidad: number;
+          precioLista: number;
+        }
+      >();
+      const loteDescriptions: string[] = [];
+      let lotePiecesSum = 0;
+
+      for (const s of selectedSales) {
+        if (s.items.length > 0) {
+          for (const it of s.items) {
+            if (!itemMap.has(it.productId)) {
+              itemMap.set(it.productId, {
+                productId: it.productId,
+                boxId: it.boxId,
+                codigo: it.codigo,
+                nombre: it.nombre,
+                cantidad: it.cantidad,
+                precioLista: it.precioLista,
+              });
+            }
+          }
+        } else if (s.loteDescripcion) {
+          loteDescriptions.push(s.loteDescripcion);
+          lotePiecesSum += s.loteCantidadAprox ?? 1;
+        }
+      }
+
+      const combinedRawItems = Array.from(itemMap.values());
+      const isLoteLibre = combinedRawItems.length === 0;
+      const finalTotal = round2(Math.max(0.01, Number(payload.totalVenta) || 0));
+      const allocatedItems = isLoteLibre
+        ? []
+        : allocateComboPrices(combinedRawItems, finalTotal);
+
+      // Combine all payment records chronologically so zero paid bolivianos are lost
+      const abonoMap = new Map<string, PaymentRecord>();
+      for (const s of selectedSales) {
+        for (const ab of s.abonos) {
+          abonoMap.set(ab.id, {
+            ...ab,
+            nota: ab.nota || `Abono (${s.id})`,
+          });
+        }
+      }
+      const combinedAbonos = Array.from(abonoMap.values()).sort((a, b) =>
+        a.fecha.localeCompare(b.fecha)
+      );
+
+      // Strictly monotonic new ID that never collides with existing or deleted IDs
+      const allKnownSaleIds = [
+        ...stateRef.current.sales.map((s) => s.id),
+        ...(stateRef.current.deletedIds?.sales ?? []),
+      ];
+      let maxNum = 0;
+      for (const sid of allKnownSaleIds) {
+        const m = sid.match(/(\d+)$/);
+        if (m) {
+          const n = parseInt(m[1], 10);
+          if (Number.isFinite(n) && n > maxNum) maxNum = n;
+        }
+      }
+      const prefix = isLoteLibre ? 'LOT' : 'VTA';
+      const existingSet = new Set(allKnownSaleIds);
+      let nextNum = maxNum + 1;
+      let mergedSaleId = `${prefix}-${String(nextNum).padStart(4, '0')}`;
+      while (existingSet.has(mergedSaleId)) {
+        nextNum++;
+        mergedSaleId = `${prefix}-${String(nextNum).padStart(4, '0')}`;
+      }
+
+      const earliestDate =
+        selectedSales
+          .map((s) => s.fecha)
+          .filter(Boolean)
+          .sort()[0] || todayIso;
+
+      const sourceIdsLabel = selectedSales.map((s) => s.id).join(' + ');
+      const mergedNotesParts = [
+        payload.notas?.trim(),
+        !isLoteLibre && loteDescriptions.length > 0
+          ? `Incluye lotes: ${loteDescriptions.join(' + ')}`
+          : '',
+        `Agrupado desde ${sourceIdsLabel}`,
+      ].filter(Boolean);
+
+      const mergedSale = recalculateSale({
+        id: mergedSaleId,
+        tipoVenta: isLoteLibre ? 'lote_libre' : 'articulos',
+        boxId: isLoteLibre
+          ? selectedSales.find((s) => s.boxId)?.boxId ?? null
+          : allocatedItems[0]?.boxId ?? null,
+        loteDescripcion: isLoteLibre
+          ? loteDescriptions.join(' + ') || `Lote agrupado (${selectedSales.length} operaciones)`
+          : undefined,
+        loteCantidadAprox: isLoteLibre ? Math.max(1, lotePiecesSum) : undefined,
+        fecha: earliestDate,
+        fechaProximoPago: payload.fechaProximoPago?.trim() || undefined,
+        cliente: payload.cliente.trim() || selectedSales[0].cliente || 'Cliente',
+        telefono: payload.telefono.trim() || selectedSales.find((s) => s.telefono)?.telefono || '',
+        items: allocatedItems,
+        totalVenta: finalTotal,
+        totalPagado: 0,
+        saldoPendiente: finalTotal,
+        entregado: payload.entregado,
+        estadoPago: 'Sin Abonos',
+        abonos: combinedAbonos,
+        notas: mergedNotesParts.join(' • '),
+        updatedAt: nowIso,
+      });
+
+      if (mergedSale.estadoPago === 'Pagado 100%') {
+        mergedSale.fechaProximoPago = undefined;
+      }
+
+      setState((prev) => {
+        const removedSet = new Set(uniqueIds);
+        const keptSales = prev.sales.filter((s) => !removedSet.has(s.id));
+        const affectedProdIds = new Set(allocatedItems.map((i) => i.productId));
+        const updatedProducts = prev.products.map((p) =>
+          affectedProdIds.has(p.id)
+            ? { ...p, ventaId: mergedSaleId, updatedAt: nowIso }
+            : p
+        );
+        const synced = syncProductsAndSales(updatedProducts, [mergedSale, ...keptSales]);
+
+        const prevClients = prev.clients ?? [];
+        const buyerLower = mergedSale.cliente.trim().toLowerCase();
+        const hasBuyer =
+          !buyerLower ||
+          prevClients.some((c) => c.nombre.trim().toLowerCase() === buyerLower);
+        const nextClients = hasBuyer
+          ? prevClients
+          : [
+              {
+                id: createId('cli'),
+                nombre: mergedSale.cliente.trim(),
+                telefono: mergedSale.telefono.trim(),
+                updatedAt: nowIso,
+              },
+              ...prevClients,
+            ];
+
+        return {
+          ...prev,
+          updatedAt: nowIso,
+          products: synced.products,
+          sales: synced.sales,
+          clients: nextClients,
+          deletedIds: {
+            boxes: prev.deletedIds?.boxes ?? [],
+            products: prev.deletedIds?.products ?? [],
+            sales: Array.from(new Set([...(prev.deletedIds?.sales ?? []), ...uniqueIds])),
+            payments: prev.deletedIds?.payments ?? [],
+            clients: prev.deletedIds?.clients ?? [],
+          },
+        };
+      });
+
+      pushToast({
+        type: 'success',
+        title: `📦 ${selectedSales.length} ventas agrupadas en ${mergedSaleId}`,
+        detail: `Precio Final: ${formatBsCompact(mergedSale.totalVenta)} • Pagado: ${formatBsCompact(mergedSale.totalPagado)} • Saldo en cuotas: ${formatBsCompact(mergedSale.saldoPendiente)}`,
+      });
+
+      return mergedSale;
+    },
+    [pushToast]
+  );
+
   const deleteSale = useCallback(
     (saleId: string) => {
       const nowIso = new Date().toISOString();
@@ -2669,6 +2928,8 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       deletePaymentFromSale,
       toggleSaleDelivered,
       deleteSale,
+      updateSaleTotal,
+      mergeSalesIntoLote,
       updateSaleBuyer,
       unlinkProductFromSale,
       saveClient,
@@ -2730,6 +2991,8 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       deletePaymentFromSale,
       toggleSaleDelivered,
       deleteSale,
+      updateSaleTotal,
+      mergeSalesIntoLote,
       updateSaleBuyer,
       unlinkProductFromSale,
       saveClient,

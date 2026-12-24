@@ -392,9 +392,29 @@ export const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose }) =
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Total Acordado (Bs)
-                  </label>
+                  <div className="mb-1 flex items-center justify-between gap-1">
+                    <label className="text-xs font-semibold text-brand-800">
+                      Precio Final (Bs)
+                    </label>
+                    {!isLoteLibre && sumLista > 0 && (
+                      <div className="flex gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setTotalVenta(round2(sumLista * 0.9))}
+                          className="rounded bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold text-amber-800 hover:bg-amber-100"
+                        >
+                          -10%
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTotalVenta(sumLista)}
+                          className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-600 hover:bg-slate-200"
+                        >
+                          Lista
+                        </button>
+                      </div>
+                    )}
+                  </div>
                   <input
                     type="number"
                     min={0}

@@ -93,9 +93,59 @@ export const SalesView: React.FC<SalesViewProps> = ({
     updatePaymentInSale,
     deletePaymentFromSale,
     deleteSale,
+    updateSaleTotal,
+    mergeSalesIntoLote,
     saveClient,
     deleteClient,
   } = useInventory();
+
+  const [selectedSaleIds, setSelectedSaleIds] = useState<string[]>([]);
+  const [editingTotalSaleId, setEditingTotalSaleId] = useState<string | null>(null);
+  const [draftTotalBs, setDraftTotalBs] = useState<number>(0);
+
+  // Merge multiple sales into 1 Lote / Combo modal state
+  const [mergeModalOpen, setMergeModalOpen] = useState(false);
+  const [mergeCliente, setMergeCliente] = useState('');
+  const [mergeTelefono, setMergeTelefono] = useState('');
+  const [mergeTotalBs, setMergeTotalBs] = useState(0);
+  const [mergeNextDue, setMergeNextDue] = useState('');
+  const [mergeEntregado, setMergeEntregado] = useState(true);
+  const [mergeNotas, setMergeNotas] = useState('');
+
+  const toggleSelectSale = (saleId: string) => {
+    setSelectedSaleIds((prev) =>
+      prev.includes(saleId) ? prev.filter((id) => id !== saleId) : [...prev, saleId]
+    );
+  };
+
+  const openMergeModalForIds = (ids: string[]) => {
+    const targets = state.sales.filter((s) => ids.includes(s.id));
+    if (targets.length < 2) return;
+    setSelectedSaleIds(targets.map((s) => s.id));
+    setMergeCliente(targets[0].cliente || '');
+    setMergeTelefono(targets.find((s) => s.telefono)?.telefono || '');
+    setMergeTotalBs(round2(targets.reduce((acc, s) => acc + s.totalVenta, 0)));
+    setMergeNextDue(targets.find((s) => s.fechaProximoPago)?.fechaProximoPago || '');
+    setMergeEntregado(targets.some((s) => s.entregado));
+    setMergeNotas('');
+    setMergeModalOpen(true);
+  };
+
+  const selectedSalesForMerge = useMemo(
+    () => state.sales.filter((s) => selectedSaleIds.includes(s.id)),
+    [selectedSaleIds, state.sales]
+  );
+
+  const selectedMergeTotals = useMemo(() => {
+    const sumTotal = round2(selectedSalesForMerge.reduce((acc, s) => acc + s.totalVenta, 0));
+    const sumPaid = round2(selectedSalesForMerge.reduce((acc, s) => acc + s.totalPagado, 0));
+    const itemsCount = selectedSalesForMerge.reduce(
+      (acc, s) => acc + (s.items.length > 0 ? s.items.length : s.loteCantidadAprox ?? 1),
+      0
+    );
+    const abonosCount = selectedSalesForMerge.reduce((acc, s) => acc + s.abonos.length, 0);
+    return { sumTotal, sumPaid, itemsCount, abonosCount };
+  }, [selectedSalesForMerge]);
 
   const [newClientFormOpen, setNewClientFormOpen] = useState(false);
   const [editingClientId, setEditingClientId] = useState<string | null>(null);
@@ -656,6 +706,17 @@ export const SalesView: React.FC<SalesViewProps> = ({
                             Compras ({c.comprasCount})
                           </button>
                         )}
+                        {c.comprasCount >= 2 && (
+                          <button
+                            type="button"
+                            onClick={() => openMergeModalForIds(c.sales.map((s) => s.id))}
+                            title="Unir todas las compras de este cliente en 1 solo Lote / Combo para pagar en cuotas"
+                            className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-900 hover:bg-amber-100"
+                          >
+                            <Boxes className="h-3.5 w-3.5" />
+                            Agrupar ({c.comprasCount})
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -862,6 +923,42 @@ export const SalesView: React.FC<SalesViewProps> = ({
         )}
       </div>
 
+      {/* Multi-Sale Group into 1 Lote / Combo Bar */}
+      {selectedSalesForMerge.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50/90 px-4 py-2.5 text-xs shadow-sm">
+          <div className="flex flex-wrap items-center gap-2 text-amber-950">
+            <Boxes className="h-4 w-4 text-amber-700" />
+            <span className="font-extrabold">
+              {selectedSalesForMerge.length} venta
+              {selectedSalesForMerge.length === 1 ? '' : 's'} seleccionada
+              {selectedSalesForMerge.length === 1 ? '' : 's'}
+            </span>
+            <span className="text-amber-900/80">
+              • Suma: <strong>{formatBs(selectedMergeTotals.sumTotal)}</strong> • Ya abonado:{' '}
+              <strong>{formatBs(selectedMergeTotals.sumPaid)}</strong>
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedSaleIds([])}
+              className="rounded-xl border border-amber-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100/60"
+            >
+              Limpiar
+            </button>
+            <button
+              type="button"
+              disabled={selectedSalesForMerge.length < 2}
+              onClick={() => openMergeModalForIds(selectedSalesForMerge.map((s) => s.id))}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-1.5 text-xs font-extrabold text-slate-950 shadow-sm transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Boxes className="h-3.5 w-3.5" />
+              Agrupar en 1 Lote / Combo ({selectedSalesForMerge.length})
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Sales Cards (Mobile) & Compact Table (Desktop) */}
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         {filteredSales.length === 0 ? (
@@ -908,22 +1005,37 @@ export const SalesView: React.FC<SalesViewProps> = ({
                   };
                 });
 
+                const isSelectedForMerge = selectedSaleIds.includes(sale.id);
+                const isEditingTotal = editingTotalSaleId === sale.id;
+
                 return (
-                  <div key={sale.id} className="space-y-3 p-3.5">
+                  <div
+                    key={sale.id}
+                    className={`space-y-3 p-3.5 ${isSelectedForMerge ? 'bg-amber-50/50' : ''}`}
+                  >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono text-xs font-bold text-slate-900">
-                            {sale.id}
-                          </span>
-                          <span className="text-[11px] text-slate-400">• {sale.fecha}</span>
+                      <div className="flex min-w-0 items-start gap-2">
+                        <input
+                          type="checkbox"
+                          checked={isSelectedForMerge}
+                          onChange={() => toggleSelectSale(sale.id)}
+                          title="Seleccionar para agrupar en 1 solo Lote / Combo"
+                          className="mt-1 h-4 w-4 shrink-0 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-xs font-bold text-slate-900">
+                              {sale.id}
+                            </span>
+                            <span className="text-[11px] text-slate-400">• {sale.fecha}</span>
+                          </div>
+                          <p className="mt-0.5 truncate text-sm font-extrabold text-slate-900">
+                            {sale.cliente}
+                          </p>
+                          {sale.telefono && (
+                            <p className="text-[11px] text-slate-500">{sale.telefono}</p>
+                          )}
                         </div>
-                        <p className="mt-0.5 truncate text-sm font-extrabold text-slate-900">
-                          {sale.cliente}
-                        </p>
-                        {sale.telefono && (
-                          <p className="text-[11px] text-slate-500">{sale.telefono}</p>
-                        )}
                       </div>
                       <div className="flex shrink-0 flex-col items-end gap-1">
                         <span
@@ -986,11 +1098,57 @@ export const SalesView: React.FC<SalesViewProps> = ({
                       )}
                     </div>
 
-                    {/* Financial Strip */}
+                    {/* Financial Strip (Total Final editable inline!) */}
                     <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-100 bg-white p-2 text-center text-xs">
                       <div>
-                        <span className="block text-[9px] uppercase text-slate-400">Total</span>
-                        <strong className="text-slate-900">{formatBs(sale.totalVenta)}</strong>
+                        <span className="block text-[9px] uppercase text-slate-400">
+                          Precio Final
+                        </span>
+                        {isEditingTotal ? (
+                          <div className="mt-0.5 flex items-center justify-center gap-1">
+                            <input
+                              type="number"
+                              min={0.01}
+                              step="any"
+                              autoFocus
+                              value={draftTotalBs}
+                              onChange={(e) => setDraftTotalBs(Number(e.target.value))}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && draftTotalBs > 0) {
+                                  updateSaleTotal(sale.id, draftTotalBs);
+                                  setEditingTotalSaleId(null);
+                                } else if (e.key === 'Escape') {
+                                  setEditingTotalSaleId(null);
+                                }
+                              }}
+                              className="w-16 rounded border border-brand-400 bg-white px-1 py-0.5 text-center text-xs font-bold text-brand-900"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (draftTotalBs > 0) updateSaleTotal(sale.id, draftTotalBs);
+                                setEditingTotalSaleId(null);
+                              }}
+                              className="rounded bg-emerald-600 p-0.5 text-white"
+                              title="Guardar Precio Final"
+                            >
+                              <Check className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingTotalSaleId(sale.id);
+                              setDraftTotalBs(sale.totalVenta);
+                            }}
+                            title="Toca para editar el Precio Final acordado"
+                            className="inline-flex items-center gap-0.5 font-extrabold text-slate-900 underline decoration-slate-300 decoration-dashed underline-offset-2 hover:text-brand-700"
+                          >
+                            {formatBs(sale.totalVenta)}
+                            <Edit3 className="h-2.5 w-2.5 text-slate-400" />
+                          </button>
+                        )}
                       </div>
                       <div>
                         <span className="block text-[9px] uppercase text-emerald-700">
@@ -1199,14 +1357,17 @@ export const SalesView: React.FC<SalesViewProps> = ({
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-600">
-                    <th className="px-3 py-2.5">ID / Fecha</th>
-                    <th className="px-3 py-2.5">Cliente</th>
-                    <th className="px-3 py-2.5">Ítems o Lote</th>
-                    <th className="px-2.5 py-2.5 text-right">Total</th>
+                    <th className="w-8 px-2 py-2.5 text-center" title="Selecciona 2 o más ventas para agruparlas en 1 solo Lote / Combo">
+                      <Boxes className="mx-auto h-3.5 w-3.5 text-slate-400" />
+                    </th>
+                    <th className="px-2.5 py-2.5">ID / Fecha</th>
+                    <th className="px-2.5 py-2.5">Cliente</th>
+                    <th className="px-2.5 py-2.5">Ítems o Lote</th>
+                    <th className="px-2.5 py-2.5 text-right">Precio Final</th>
                     <th className="px-2.5 py-2.5 text-right">Pagado</th>
                     <th className="px-2.5 py-2.5 text-right">Saldo</th>
                     <th className="px-2.5 py-2.5">Estado</th>
-                    <th className="px-3 py-2.5 text-right">Acciones</th>
+                    <th className="px-2.5 py-2.5 text-right">Acciones</th>
                   </tr>
                 </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1234,9 +1395,25 @@ export const SalesView: React.FC<SalesViewProps> = ({
                     };
                   });
 
+                  const isSelectedForMerge = selectedSaleIds.includes(sale.id);
+                  const isEditingTotal = editingTotalSaleId === sale.id;
+
                   return (
                     <React.Fragment key={sale.id}>
-                      <tr className="hover:bg-slate-50/80">
+                      <tr
+                        className={`hover:bg-slate-50/80 ${
+                          isSelectedForMerge ? 'bg-amber-50/60' : ''
+                        }`}
+                      >
+                        <td className="px-2 py-2.5 text-center">
+                          <input
+                            type="checkbox"
+                            checked={isSelectedForMerge}
+                            onChange={() => toggleSelectSale(sale.id)}
+                            title="Seleccionar para agrupar en 1 solo Lote / Combo"
+                            className="h-3.5 w-3.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                          />
+                        </td>
                         <td className="whitespace-nowrap px-2.5 py-2.5">
                           <span className="font-mono font-bold text-slate-900">{sale.id}</span>
                           <p className="text-[10px] text-slate-500">{sale.fecha}</p>
@@ -1295,7 +1472,59 @@ export const SalesView: React.FC<SalesViewProps> = ({
                         </td>
 
                         <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-bold text-slate-900">
-                          {formatBs(sale.totalVenta)}
+                          {isEditingTotal ? (
+                            <div className="inline-flex items-center justify-end gap-1">
+                              <input
+                                type="number"
+                                min={0.01}
+                                step="any"
+                                autoFocus
+                                value={draftTotalBs}
+                                onChange={(e) => setDraftTotalBs(Number(e.target.value))}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' && draftTotalBs > 0) {
+                                    updateSaleTotal(sale.id, draftTotalBs);
+                                    setEditingTotalSaleId(null);
+                                  } else if (e.key === 'Escape') {
+                                    setEditingTotalSaleId(null);
+                                  }
+                                }}
+                                className="w-20 rounded-md border border-brand-400 bg-white px-1.5 py-1 text-right text-xs font-extrabold text-brand-900"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (draftTotalBs > 0) updateSaleTotal(sale.id, draftTotalBs);
+                                  setEditingTotalSaleId(null);
+                                }}
+                                title="Guardar Precio Final"
+                                className="rounded bg-emerald-600 p-1 text-white hover:bg-emerald-700"
+                              >
+                                <Check className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingTotalSaleId(null)}
+                                title="Cancelar"
+                                className="rounded bg-slate-200 p-1 text-slate-600 hover:bg-slate-300"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingTotalSaleId(sale.id);
+                                setDraftTotalBs(sale.totalVenta);
+                              }}
+                              title="Clic para editar el Precio Final directamente"
+                              className="group inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-bold text-slate-900 transition hover:bg-brand-50 hover:text-brand-700"
+                            >
+                              <span>{formatBs(sale.totalVenta)}</span>
+                              <Edit3 className="h-3 w-3 text-slate-300 transition group-hover:text-brand-600" />
+                            </button>
+                          )}
                         </td>
 
                         <td className="whitespace-nowrap px-2.5 py-2.5 text-right">
@@ -1453,7 +1682,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                       {/* Expanded Chronological Payment Schedule (#1, #2, #3, #4, #5...) */}
                       {isExpanded && (
                         <tr className="bg-slate-50/80">
-                          <td colSpan={8} className="px-6 py-4">
+                          <td colSpan={9} className="px-6 py-4">
                             <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
                               <div className="rounded-xl border border-slate-200 bg-white p-3.5 lg:col-span-7">
                                 <div className="mb-2.5 flex items-center justify-between">
@@ -1780,6 +2009,202 @@ export const SalesView: React.FC<SalesViewProps> = ({
         )}
       </div>
       </>
+      )}
+
+      {/* Consolidate / Group Multiple Sales into 1 Single Lote / Combo Modal */}
+      {mergeModalOpen && selectedSalesForMerge.length >= 2 && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <div className="flex items-center gap-2.5">
+                <div className="rounded-xl bg-amber-100 p-2 text-amber-800">
+                  <Boxes className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">
+                    Agrupar {selectedSalesForMerge.length} Ventas en 1 Solo Lote / Combo
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Une todos los productos y todos los abonos previos en una sola cuenta a cuotas.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMergeModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (mergeTotalBs <= 0) return;
+                const created = mergeSalesIntoLote({
+                  saleIds: selectedSalesForMerge.map((s) => s.id),
+                  cliente: mergeCliente,
+                  telefono: mergeTelefono,
+                  totalVenta: mergeTotalBs,
+                  fechaProximoPago: mergeNextDue,
+                  entregado: mergeEntregado,
+                  notas: mergeNotas,
+                });
+                setMergeModalOpen(false);
+                setSelectedSaleIds([]);
+                if (created) {
+                  setSubTab('operaciones');
+                  setExpandedSaleId(created.id);
+                }
+              }}
+              className="space-y-3.5 p-5"
+            >
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+                <p className="font-bold text-slate-700">
+                  Operaciones a unir ({selectedSalesForMerge.length}):
+                </p>
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {selectedSalesForMerge.map((s) => (
+                    <span
+                      key={s.id}
+                      className="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] font-bold text-slate-700 ring-1 ring-slate-200"
+                    >
+                      {s.id} ({formatBsCompact(s.totalVenta)})
+                    </span>
+                  ))}
+                </div>
+                <p className="mt-2 text-[11px] text-slate-500">
+                  Total ítems/piezas: <strong>{selectedMergeTotals.itemsCount}</strong> • Pagos ya
+                  registrados que se conservarán:{' '}
+                  <strong className="text-emerald-700">
+                    {selectedMergeTotals.abonosCount} ({formatBs(selectedMergeTotals.sumPaid)})
+                  </strong>
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Cliente del Lote *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={mergeCliente}
+                    onChange={(e) => setMergeCliente(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    WhatsApp / Teléfono
+                  </label>
+                  <input
+                    type="text"
+                    value={mergeTelefono}
+                    onChange={(e) => setMergeTelefono(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label className="text-xs font-semibold text-brand-800">
+                      Precio Final Lote (Bs) *
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMergeTotalBs(round2(selectedMergeTotals.sumTotal * 0.9))
+                      }
+                      className="text-[10px] font-bold text-amber-700 hover:underline"
+                    >
+                      -10% combo
+                    </button>
+                  </div>
+                  <input
+                    type="number"
+                    required
+                    min={0.01}
+                    step="any"
+                    value={mergeTotalBs}
+                    onChange={(e) => setMergeTotalBs(Number(e.target.value))}
+                    className="w-full rounded-xl border border-brand-300 bg-brand-50/40 px-3 py-2 text-sm font-extrabold text-brand-900"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-amber-800">
+                    Próx. Fecha de Pago
+                  </label>
+                  <input
+                    type="date"
+                    value={mergeNextDue}
+                    onChange={(e) => setMergeNextDue(e.target.value)}
+                    className="w-full rounded-xl border border-amber-200 bg-amber-50/40 px-3 py-2 text-xs font-semibold text-amber-950"
+                  />
+                </div>
+              </div>
+
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+                <span className="font-semibold text-slate-800">¿Lote ya entregado al cliente?</span>
+                <input
+                  type="checkbox"
+                  checked={mergeEntregado}
+                  onChange={(e) => setMergeEntregado(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-brand-600"
+                />
+              </label>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Nota de acuerdo de cuotas (Opcional)
+                </label>
+                <input
+                  type="text"
+                  value={mergeNotas}
+                  onChange={(e) => setMergeNotas(e.target.value)}
+                  placeholder="Ej. Paga el saldo en 4 cuotas semanales"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div className="flex items-center justify-between rounded-xl bg-slate-900 px-4 py-2.5 text-xs text-white">
+                <span>
+                  Ya pagado:{' '}
+                  <strong className="text-emerald-300">
+                    {formatBs(selectedMergeTotals.sumPaid)}
+                  </strong>
+                </span>
+                <span>
+                  Saldo a cobrar:{' '}
+                  <strong className="text-amber-300">
+                    {formatBs(round2(Math.max(0, mergeTotalBs - selectedMergeTotals.sumPaid)))}
+                  </strong>
+                </span>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setMergeModalOpen(false)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-extrabold text-slate-950 shadow-sm hover:bg-amber-400"
+                >
+                  <Boxes className="h-4 w-4" />
+                  Agrupar en 1 Solo Lote
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
       <AddPaymentModal sale={paymentTargetSale} onClose={() => setPaymentTargetSale(null)} />
