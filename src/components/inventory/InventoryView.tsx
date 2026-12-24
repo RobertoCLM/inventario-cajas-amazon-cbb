@@ -24,9 +24,11 @@ import { useInventory } from '../../context/InventoryContext';
 import { Product, ProductStatus } from '../../types/inventory';
 import {
   PRODUCT_STATUSES,
+  computeBoxSummary,
   computeProductMetrics,
   formatBs,
   formatBsCompact,
+  formatPct,
   getDaysInStock,
   round2,
 } from '../../utils/businessRules';
@@ -162,6 +164,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
   const boxMap = useMemo(() => new Map(state.boxes.map((b) => [b.id, b])), [state.boxes]);
   const salesMap = useMemo(() => new Map(state.sales.map((s) => [s.id, s])), [state.sales]);
+  const boxSummary = useMemo(
+    () => computeBoxSummary(state.boxes, state.products, state.sales, selectedBoxId),
+    [selectedBoxId, state.boxes, state.products, state.sales]
+  );
 
   const unitsByBox = useMemo(() => {
     const map = new Map<string, number>();
@@ -711,6 +717,90 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               )}
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Compact Net Profit Summary Card for Selected Box (Final Prices) */}
+      <div className="rounded-2xl border border-slate-200/80 bg-gradient-to-br from-sky-50/70 via-white to-emerald-50/50 p-3.5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100/80 px-2.5 py-0.5 text-[10px] font-bold text-indigo-800 ring-1 ring-indigo-200/70">
+              <Boxes className="h-3 w-3" />
+              {boxSummary.boxCodigo}
+            </span>
+            <h2 className="text-xs font-extrabold text-slate-800 sm:text-sm">
+              Resumen de Utilidad Neta (Precios Finales) — {boxSummary.totalItems} ítems (
+              {boxSummary.totalUnidades} u.)
+            </h2>
+          </div>
+          <span
+            className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ring-1 ${
+              boxSummary.utilidadNetaProyectada >= 0
+                ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+                : 'bg-rose-50 text-rose-700 ring-rose-200'
+            }`}
+          >
+            ROI {formatPct(boxSummary.roiProyectadoPct)}
+          </span>
+        </div>
+
+        <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="rounded-xl border border-sky-200/70 bg-white/85 px-3 py-2">
+            <span className="block text-[10px] font-bold uppercase tracking-wide text-sky-700">
+              Total Precios Finales
+            </span>
+            <span className="mt-0.5 block text-sm font-extrabold text-slate-900 sm:text-base">
+              {formatBs(boxSummary.proyeccionPrecioFinal)}
+            </span>
+            <span className="block text-[10px] text-slate-500">
+              {boxSummary.valorUsoPersonal > 0
+                ? `Solo en venta: ${formatBsCompact(boxSummary.proyeccionSoloEnVenta)}`
+                : `Rápida: ${formatBsCompact(boxSummary.proyeccionVentaRapida)}`}
+            </span>
+          </div>
+
+          <div className="rounded-xl border border-slate-200/80 bg-white/85 px-3 py-2">
+            <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-500">
+              Costo de Caja
+            </span>
+            <span className="mt-0.5 block text-sm font-extrabold text-slate-800 sm:text-base">
+              {formatBs(boxSummary.costoBaseCaja)}
+            </span>
+            <span className="block text-[10px] text-slate-500">
+              Prom. {formatBs(boxSummary.costoUnitarioPromedio)}/u.
+            </span>
+          </div>
+
+          <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/55 px-3 py-2">
+            <span className="block text-[10px] font-bold uppercase tracking-wide text-emerald-700">
+              Utilidad Neta Proyectada
+            </span>
+            <span
+              className={`mt-0.5 block text-sm font-extrabold sm:text-base ${
+                boxSummary.utilidadNetaProyectada >= 0 ? 'text-emerald-700' : 'text-rose-600'
+              }`}
+            >
+              {formatBs(boxSummary.utilidadNetaProyectada)}
+            </span>
+            <span className="block text-[10px] text-emerald-800/75">
+              P. Final − Costo Caja
+            </span>
+          </div>
+
+          <div className="rounded-xl border border-amber-200/80 bg-amber-50/45 px-3 py-2">
+            <span className="block text-[10px] font-bold uppercase tracking-wide text-amber-800">
+              Cobrado Real
+            </span>
+            <span className="mt-0.5 block text-sm font-extrabold text-slate-900 sm:text-base">
+              {formatBs(boxSummary.ingresoCobradoReal)}
+            </span>
+            <span className="block text-[10px] text-amber-900/80">
+              Recup. {formatPct(boxSummary.porcentajeRecuperacionReal)}
+              {boxSummary.porCobrarCalle > 0
+                ? ` • Calle: ${formatBsCompact(boxSummary.porCobrarCalle)}`
+                : ''}
+            </span>
+          </div>
         </div>
       </div>
 

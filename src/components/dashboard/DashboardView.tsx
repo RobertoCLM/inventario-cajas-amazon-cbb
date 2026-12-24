@@ -4,12 +4,15 @@ import {
   ArrowUpRight,
   Boxes,
   CalendarClock,
+  Check,
   CheckCircle2,
   Coins,
   CreditCard,
+  Edit3,
   MessageCircle,
   Package,
   PiggyBank,
+  ShieldAlert,
   TrendingUp,
   Truck,
   Wallet,
@@ -27,8 +30,10 @@ import {
 } from 'recharts';
 import { useInventory } from '../../context/InventoryContext';
 import {
+  PriceAnomalyCategory,
   computeBoxSummary,
   computeProductMetrics,
+  detectPriceAnomalies,
   formatBs,
   formatBsCompact,
   formatPct,
@@ -46,8 +51,15 @@ const STATUS_BADGE_COLORS: Record<ProductStatus, string> = {
 };
 
 export const DashboardView: React.FC = () => {
-  const { state, selectedBoxId, setActiveTab, setSelectedBoxId, toggleSaleDelivered } = useInventory();
+  const { state, selectedBoxId, setActiveTab, setSelectedBoxId, toggleSaleDelivered, saveProduct } =
+    useInventory();
   const [quickPaySale, setQuickPaySale] = useState<Sale | null>(null);
+  const [anomalyFilter, setAnomalyFilter] = useState<'ALL' | PriceAnomalyCategory>('ALL');
+  const [showAllAnomalies, setShowAllAnomalies] = useState(false);
+  const [editingAlertPrice, setEditingAlertPrice] = useState<{
+    productId: string;
+    draft: string;
+  } | null>(null);
   // Inicio always opens showing ALL boxes by default (never stuck on a single box from Inventario)
   const [dashboardBoxId, setDashboardBoxId] = useState<string | 'ALL'>('ALL');
   const prevGlobalBoxRef = useRef<string | 'ALL'>('ALL');
@@ -109,6 +121,45 @@ export const DashboardView: React.FC = () => {
     () => computeBoxSummary(state.boxes, state.products, state.sales, dashboardBoxId),
     [dashboardBoxId, state.boxes, state.products, state.sales]
   );
+
+  const priceAnomalies = useMemo(
+    () => detectPriceAnomalies(state.boxes, state.products, state.sales, dashboardBoxId),
+    [dashboardBoxId, state.boxes, state.products, state.sales]
+  );
+
+  const anomalyCounts = useMemo(() => {
+    let ilogico = 0;
+    let bajo = 0;
+    let alto = 0;
+    for (const a of priceAnomalies) {
+      if (a.category === 'ilogico') ilogico++;
+      else if (a.category === 'bajo') bajo++;
+      else alto++;
+    }
+    return { ilogico, bajo, alto };
+  }, [priceAnomalies]);
+
+  const filteredAnomalies = useMemo(
+    () =>
+      anomalyFilter === 'ALL'
+        ? priceAnomalies
+        : priceAnomalies.filter((a) => a.category === anomalyFilter),
+    [anomalyFilter, priceAnomalies]
+  );
+
+  const visibleAnomalies = showAllAnomalies
+    ? filteredAnomalies
+    : filteredAnomalies.slice(0, 8);
+
+  const commitAlertPriceEdit = (productId: string) => {
+    if (!editingAlertPrice || editingAlertPrice.productId !== productId) return;
+    const raw = editingAlertPrice.draft.trim().replace(',', '.');
+    const nextVal = round2(Math.max(0, Number(raw) || 0));
+    setEditingAlertPrice(null);
+    const prod = state.products.find((p) => p.id === productId);
+    if (!prod || prod.precioFinal === nextVal) return;
+    saveProduct({ ...prod, precioFinal: nextVal });
+  };
 
   const itemCountByBox = useMemo(() => {
     const map = new Map<string, number>();
@@ -755,6 +806,222 @@ export const DashboardView: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Price Review Suggestions & Illogical/Extreme Price Alerts */}
+      <div className="rounded-3xl border border-slate-200/80 bg-gradient-to-br from-rose-50/40 via-white to-amber-50/45 p-5 shadow-sm">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div className="flex items-start gap-2.5">
+            <div className="rounded-xl bg-amber-100/80 p-2 text-amber-800 ring-1 ring-amber-200/70">
+              <ShieldAlert className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Sugerencias y Advertencias de Precios ({priceAnomalies.length})
+              </h2>
+              <p className="text-xs text-slate-500">
+                Revisión automática de precios ilógicos, muy bajos (pérdida/margen bajo) o muy altos en{' '}
+                <strong>{kpi.boxCodigo}</strong>.
+              </p>
+            </div>
+          </div>
+
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200/80 bg-slate-100/80 p-1">
+            {(
+              [
+                ['ALL', `Todas (${priceAnomalies.length})`],
+                ['ilogico', `Ilógicos (${anomalyCounts.ilogico})`],
+                ['bajo', `Muy bajos (${anomalyCounts.bajo})`],
+                ['alto', `Muy altos (${anomalyCounts.alto})`],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => {
+                  setAnomalyFilter(key);
+                  setShowAllAnomalies(false);
+                }}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                  anomalyFilter === key
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {filteredAnomalies.length === 0 ? (
+          <div className="mt-4 flex items-center gap-2.5 rounded-2xl border border-emerald-200/80 bg-emerald-50/70 px-4 py-3.5 text-xs font-medium text-emerald-900">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            <span>
+              {priceAnomalies.length === 0
+                ? `Sin precios ilógicos ni fuera de rango — todos los precios de ${kpi.boxCodigo} se ven consistentes.`
+                : 'No hay advertencias en esta categoría de filtro.'}
+            </span>
+          </div>
+        ) : (
+          <div className="mt-4 space-y-2.5">
+            {visibleAnomalies.map((a) => {
+              const badgeCls =
+                a.category === 'ilogico'
+                  ? 'bg-rose-100 text-rose-800 ring-rose-200'
+                  : a.category === 'bajo'
+                    ? 'bg-amber-100 text-amber-900 ring-amber-200'
+                    : 'bg-violet-100 text-violet-800 ring-violet-200';
+              const badgeLabel =
+                a.category === 'ilogico'
+                  ? 'Ilógico'
+                  : a.category === 'bajo'
+                    ? 'Muy bajo'
+                    : 'Muy alto';
+              const isEditingThis = editingAlertPrice?.productId === a.productId;
+              const canQuickApply =
+                a.suggestedPriceBs !== undefined && a.estado !== 'Vendido (100% pagado)';
+
+              return (
+                <div
+                  key={a.id}
+                  className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white/90 p-3.5 transition hover:border-slate-300 lg:flex-row lg:items-center"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ${badgeCls}`}
+                      >
+                        {badgeLabel}
+                        {a.severity === 'alta' ? ' • Alta' : ''}
+                      </span>
+                      <span className="font-mono text-xs font-extrabold text-slate-900">
+                        {a.codigo}
+                      </span>
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                        {a.boxCodigo}
+                      </span>
+                      <span className="truncate text-xs font-bold text-slate-800">
+                        {a.nombre}
+                      </span>
+                    </div>
+
+                    <p className="text-xs font-semibold text-slate-800">
+                      {a.title}: <span className="font-normal text-slate-600">{a.detail}</span>
+                    </p>
+                    <p className="text-[11px] text-indigo-700">
+                      Sugerencia: <span className="font-medium">{a.suggestion}</span>
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[11px] text-slate-500">
+                      <span>Rápida: {formatBsCompact(a.precioMenor)}</span>
+                      <span>Face: {formatBsCompact(a.precioMayor)}</span>
+                      <span>Costo: {formatBs(a.costoUnitario)}/u.</span>
+                      <span className="inline-flex items-center gap-1 font-bold text-slate-800">
+                        P. Final:
+                        {isEditingThis ? (
+                          <span className="inline-flex items-center gap-1">
+                            <input
+                              type="number"
+                              min={0}
+                              step="any"
+                              autoFocus
+                              value={editingAlertPrice.draft}
+                              onChange={(e) =>
+                                setEditingAlertPrice((curr) =>
+                                  curr ? { ...curr, draft: e.target.value } : null
+                                )
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  commitAlertPriceEdit(a.productId);
+                                } else if (e.key === 'Escape') {
+                                  setEditingAlertPrice(null);
+                                }
+                              }}
+                              className="w-16 rounded border border-brand-400 bg-white px-1.5 py-0.5 text-right text-xs font-extrabold text-brand-900"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => commitAlertPriceEdit(a.productId)}
+                              title="Guardar P. Final"
+                              className="rounded bg-emerald-600 p-0.5 text-white hover:bg-emerald-700"
+                            >
+                              <Check className="h-3 w-3" />
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingAlertPrice({
+                                productId: a.productId,
+                                draft: String(a.precioFinal),
+                              })
+                            }
+                            title="Clic para corregir P. Final aquí mismo"
+                            className="inline-flex items-center gap-0.5 rounded bg-brand-50 px-1.5 py-0.5 text-brand-800 ring-1 ring-brand-200 hover:bg-brand-100"
+                          >
+                            {formatBsCompact(a.precioFinal)}
+                            <Edit3 className="h-2.5 w-2.5" />
+                          </button>
+                        )}
+                      </span>
+                      {a.precioVendidoReal > 0 && (
+                        <span className="font-semibold text-emerald-700">
+                          Vendido: {formatBsCompact(a.precioVendidoReal)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    {canQuickApply && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const prod = state.products.find((p) => p.id === a.productId);
+                          if (prod && a.suggestedPriceBs !== undefined) {
+                            saveProduct({ ...prod, precioFinal: a.suggestedPriceBs });
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 transition hover:bg-emerald-100"
+                      >
+                        Aplicar {formatBsCompact(a.suggestedPriceBs!)}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedBoxId(a.boxId);
+                        setActiveTab('inventory');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 transition hover:bg-slate-100"
+                    >
+                      Ver en Stock →
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+
+            {filteredAnomalies.length > 8 && (
+              <div className="pt-1 text-center">
+                <button
+                  type="button"
+                  onClick={() => setShowAllAnomalies((v) => !v)}
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  {showAllAnomalies
+                    ? 'Mostrar menos'
+                    : `Ver las ${filteredAnomalies.length - 8} advertencias restantes`}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       <AddPaymentModal sale={quickPaySale} onClose={() => setQuickPaySale(null)} />
     </div>
   );

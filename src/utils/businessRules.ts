@@ -517,3 +517,275 @@ export function computeBoxSummary(
     conteoPorEstado,
   };
 }
+
+export type PriceAnomalyCategory = 'ilogico' | 'bajo' | 'alto';
+export type PriceAnomalySeverity = 'alta' | 'media';
+
+export interface PriceAnomaly {
+  id: string;
+  productId: string;
+  boxId: string;
+  boxCodigo: string;
+  codigo: string;
+  nombre: string;
+  estado: ProductStatus;
+  cantidad: number;
+  category: PriceAnomalyCategory;
+  severity: PriceAnomalySeverity;
+  title: string;
+  detail: string;
+  suggestion: string;
+  suggestedPriceBs?: number;
+  precioMenor: number;
+  precioMayor: number;
+  precioFinal: number;
+  precioVendidoReal: number;
+  costoUnitario: number;
+}
+
+/**
+ * Audits products inside the selected box (or all boxes) for illogical,
+ * dangerously low, or unusually high prices so the seller can review them.
+ */
+export function detectPriceAnomalies(
+  boxes: Box[],
+  products: Product[],
+  sales: Sale[],
+  selectedBoxId: string | 'ALL'
+): PriceAnomaly[] {
+  const targetBoxIds =
+    selectedBoxId === 'ALL'
+      ? new Set(boxes.map((b) => b.id))
+      : new Set([selectedBoxId]);
+  const targetProducts = products.filter((p) => targetBoxIds.has(p.boxId));
+
+  const boxMap = new Map<string, Box>(boxes.map((b) => [b.id, b]));
+  const salesMap = new Map<string, Sale>(sales.map((s) => [s.id, recalculateSale(s)]));
+  const unitsByBox = new Map<string, number>();
+  for (const p of products) {
+    unitsByBox.set(p.boxId, (unitsByBox.get(p.boxId) ?? 0) + Math.max(0, p.cantidad));
+  }
+
+  const anomalies: PriceAnomaly[] = [];
+
+  const pushAlert = (
+    p: Product,
+    boxCodigo: string,
+    costoUnitario: number,
+    entry: {
+      ruleKey: string;
+      category: PriceAnomalyCategory;
+      severity: PriceAnomalySeverity;
+      title: string;
+      detail: string;
+      suggestion: string;
+      suggestedPriceBs?: number;
+    }
+  ) => {
+    anomalies.push({
+      id: `${p.id}-${entry.ruleKey}`,
+      productId: p.id,
+      boxId: p.boxId,
+      boxCodigo,
+      codigo: p.codigo,
+      nombre: p.nombre,
+      estado: p.estado,
+      cantidad: p.cantidad,
+      category: entry.category,
+      severity: entry.severity,
+      title: entry.title,
+      detail: entry.detail,
+      suggestion: entry.suggestion,
+      suggestedPriceBs:
+        entry.suggestedPriceBs !== undefined && entry.suggestedPriceBs > 0
+          ? round2(entry.suggestedPriceBs)
+          : undefined,
+      precioMenor: p.precioMenor,
+      precioMayor: p.precioMayor,
+      precioFinal: p.precioFinal,
+      precioVendidoReal: p.precioVendidoReal,
+      costoUnitario: round2(costoUnitario),
+    });
+  };
+
+  for (const p of targetProducts) {
+    const box = boxMap.get(p.boxId);
+    const boxCodigo = box?.codigo ?? 'CAJA';
+    const boxUnits = unitsByBox.get(p.boxId) ?? 0;
+    const metrics = computeProductMetrics(p, box, boxUnits, salesMap);
+    const qty = Math.max(1, p.cantidad);
+    const costoUnitario = metrics.costoProrrateado / qty;
+    const isPersonal = p.estado === 'Uso Personal / Regalo';
+    const totalFinal = metrics.totalFinal;
+    const recommendedUnit =
+      costoUnitario > 0 ? Math.max(10, Math.ceil((costoUnitario * 1.35) / 5) * 5) : undefined;
+
+    // --- ILÓGICOS ---
+    if (!isPersonal && p.precioFinal <= 0) {
+      const fallbackPrice =
+        p.precioMenor > 0
+          ? p.precioMenor
+          : p.precioMayor > 0
+            ? p.precioMayor
+            : costoUnitario > 0
+              ? Math.max(10, Math.ceil((costoUnitario * 1.5) / 5) * 5)
+              : undefined;
+      pushAlert(p, boxCodigo, costoUnitario, {
+        ruleKey: 'zero-final',
+        category: 'ilogico',
+        severity: 'alta',
+        title: 'Sin Precio Final (Bs 0)',
+        detail: 'El producto no tiene precio final asignado y distorsiona la utilidad proyectada.',
+        suggestion: fallbackPrice
+          ? `Asigna un P. Final sugerido (ej. ${formatBsCompact(fallbackPrice)}).`
+          : 'Define el Precio Final antes de publicarlo o venderlo.',
+        suggestedPriceBs: fallbackPrice,
+      });
+    }
+
+    if (p.precioMenor > 0 && p.precioMayor > 0 && p.precioMenor > p.precioMayor) {
+      pushAlert(p, boxCodigo, costoUnitario, {
+        ruleKey: 'inverted-menor-mayor',
+        category: 'ilogico',
+        severity: 'alta',
+        title: 'Precios invertidos (Rápida > Face)',
+        detail: `Venta Rápida (${formatBsCompact(p.precioMenor)}) es mayor que Face (${formatBsCompact(p.precioMayor)}).`,
+        suggestion: 'Revisa si se intercambiaron P. Menor/Rápida y P. Mayor/Face.',
+      });
+    }
+
+    if (p.precioFinal > 0 && p.precioMenor > 0 && p.precioFinal < p.precioMenor) {
+      pushAlert(p, boxCodigo, costoUnitario, {
+        ruleKey: 'final-below-rapida',
+        category: 'ilogico',
+        severity: 'media',
+        title: 'P. Final menor que Venta Rápida',
+        detail: `P. Final (${formatBsCompact(p.precioFinal)}) está por debajo del piso Rápida (${formatBsCompact(p.precioMenor)}).`,
+        suggestion: `Sube el P. Final al menos a ${formatBsCompact(p.precioMenor)} o ajusta Rápida si es remate.`,
+        suggestedPriceBs: p.precioMenor,
+      });
+    }
+
+    if (p.precioVendidoReal > 0 && totalFinal > 0 && p.precioVendidoReal < totalFinal * 0.5) {
+      pushAlert(p, boxCodigo, costoUnitario, {
+        ruleKey: 'sold-under-half',
+        category: 'ilogico',
+        severity: 'alta',
+        title: 'Vendido a menos del 50% del P. Final',
+        detail: `Se registró vendido en ${formatBsCompact(p.precioVendidoReal)} frente a P. Final ${formatBsCompact(totalFinal)}.`,
+        suggestion: 'Verifica si faltó un dígito o si fue un remate / descuento fuerte autorizado.',
+      });
+    }
+
+    // --- MUY BAJOS / PÉRDIDA ---
+    if (!isPersonal && p.precioFinal > 0 && metrics.costoProrrateado > 0 && totalFinal < metrics.costoProrrateado) {
+      const loss = round2(metrics.costoProrrateado - totalFinal);
+      pushAlert(p, boxCodigo, costoUnitario, {
+        ruleKey: 'below-cost-final',
+        category: 'bajo',
+        severity: 'alta',
+        title: 'P. Final por debajo del costo',
+        detail: `P. Final (${formatBsCompact(totalFinal)}) genera pérdida de ${formatBs(loss)} vs. costo (${formatBs(metrics.costoProrrateado)}).`,
+        suggestion: recommendedUnit
+          ? `Sube P. Final a ${formatBsCompact(recommendedUnit)} (+35% sobre costo) o inclúyelo en combo.`
+          : 'Revisa el precio para no vender a pérdida.',
+        suggestedPriceBs: recommendedUnit,
+      });
+    }
+
+    if (
+      p.precioVendidoReal > 0 &&
+      metrics.costoProrrateado > 0 &&
+      p.precioVendidoReal < metrics.costoProrrateado
+    ) {
+      const loss = round2(metrics.costoProrrateado - p.precioVendidoReal);
+      pushAlert(p, boxCodigo, costoUnitario, {
+        ruleKey: 'below-cost-sold',
+        category: 'bajo',
+        severity: 'alta',
+        title: 'Vendido por debajo del costo',
+        detail: `Vendido en ${formatBsCompact(p.precioVendidoReal)} vs. costo prorrateado ${formatBs(metrics.costoProrrateado)} (pérdida: ${formatBs(loss)}).`,
+        suggestion: 'Confirma si el monto vendido es correcto o si fue un error de carga.',
+      });
+    }
+
+    if (!isPersonal && p.precioFinal > 0 && p.precioFinal < 10) {
+      pushAlert(p, boxCodigo, costoUnitario, {
+        ruleKey: 'under-10-bs',
+        category: 'bajo',
+        severity: 'media',
+        title: 'Precio muy bajo (< Bs 10)',
+        detail: `P. Final registrado en ${formatBs(p.precioFinal)}.`,
+        suggestion: 'Revisa si faltó un cero al escribir el precio (ej. 5 → 50 Bs).',
+        suggestedPriceBs: recommendedUnit,
+      });
+    }
+
+    if (
+      p.estado === 'Disponible' &&
+      p.precioFinal > 0 &&
+      metrics.costoProrrateado > 0 &&
+      totalFinal >= metrics.costoProrrateado &&
+      (totalFinal - metrics.costoProrrateado) / metrics.costoProrrateado < 0.15
+    ) {
+      const marginPct = round2(
+        ((totalFinal - metrics.costoProrrateado) / metrics.costoProrrateado) * 100
+      );
+      pushAlert(p, boxCodigo, costoUnitario, {
+        ruleKey: 'tight-margin',
+        category: 'bajo',
+        severity: 'media',
+        title: `Margen muy ajustado (${formatPct(marginPct)})`,
+        detail: `P. Final (${formatBsCompact(totalFinal)}) deja solo ${formatBs(totalFinal - metrics.costoProrrateado)} sobre el costo (${formatBs(metrics.costoProrrateado)}).`,
+        suggestion: recommendedUnit
+          ? `Evalúa ajustar P. Final a ${formatBsCompact(recommendedUnit)} o venderlo en combo.`
+          : 'Evalúa mejorar el margen o agruparlo en combo.',
+        suggestedPriceBs: recommendedUnit,
+      });
+    }
+
+    // --- MUY ALTOS ---
+    if (p.precioVendidoReal > 0 && totalFinal > 0 && p.precioVendidoReal > totalFinal * 2) {
+      pushAlert(p, boxCodigo, costoUnitario, {
+        ruleKey: 'sold-over-double',
+        category: 'alto',
+        severity: 'alta',
+        title: 'Vendido en más del doble del P. Final',
+        detail: `Registrado vendido en ${formatBsCompact(p.precioVendidoReal)} vs. P. Final ${formatBsCompact(totalFinal)}.`,
+        suggestion: 'Revisa si se digitó un cero extra en el monto vendido.',
+      });
+    }
+
+    const highByAbsolute = p.precioFinal >= 1000;
+    const highByFace = p.precioMayor > 0 && p.precioFinal > p.precioMayor * 1.25;
+    const highByCost = costoUnitario > 0 && p.precioFinal >= 450 && p.precioFinal > costoUnitario * 10;
+    if (p.precioFinal > 0 && (highByAbsolute || highByFace || highByCost)) {
+      const reason = highByFace
+        ? `P. Final (${formatBsCompact(p.precioFinal)}) supera en más de 25% a Face (${formatBsCompact(p.precioMayor)}).`
+        : highByAbsolute
+          ? `P. Final alto (${formatBsCompact(p.precioFinal)}) — revisa que no tenga un cero extra.`
+          : `P. Final (${formatBsCompact(p.precioFinal)}) supera 10× el costo unitario (${formatBs(costoUnitario)}).`;
+      pushAlert(p, boxCodigo, costoUnitario, {
+        ruleKey: 'very-high',
+        category: 'alto',
+        severity: 'media',
+        title: 'Precio muy alto (revisar)',
+        detail: reason,
+        suggestion: highByFace
+          ? `Valida si conviene alinearlo cerca de Face (${formatBsCompact(p.precioMayor)}).`
+          : 'Compara contra precios actuales de Facebook Marketplace en Cochabamba.',
+        suggestedPriceBs: highByFace ? p.precioMayor : undefined,
+      });
+    }
+  }
+
+  const sevOrder: Record<PriceAnomalySeverity, number> = { alta: 0, media: 1 };
+  const catOrder: Record<PriceAnomalyCategory, number> = { ilogico: 0, bajo: 1, alto: 2 };
+
+  return anomalies.sort(
+    (a, b) =>
+      sevOrder[a.severity] - sevOrder[b.severity] ||
+      catOrder[a.category] - catOrder[b.category] ||
+      a.codigo.localeCompare(b.codigo)
+  );
+}
