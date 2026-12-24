@@ -93,7 +93,15 @@ export const SalesView: React.FC<SalesViewProps> = ({
     updatePaymentInSale,
     deletePaymentFromSale,
     deleteSale,
+    saveClient,
+    deleteClient,
   } = useInventory();
+
+  const [newClientFormOpen, setNewClientFormOpen] = useState(false);
+  const [editingClientId, setEditingClientId] = useState<string | null>(null);
+  const [clientDraftName, setClientDraftName] = useState('');
+  const [clientDraftPhone, setClientDraftPhone] = useState('');
+  const [clientDraftNotes, setClientDraftNotes] = useState('');
 
   const [subTab, setSubTab] = useState<'operaciones' | 'clientes' | 'arqueo'>(() => {
     try {
@@ -205,15 +213,17 @@ export const SalesView: React.FC<SalesViewProps> = ({
     return { totalVendido, totalPagado, saldoPendiente, uniqueDebtors };
   }, [filteredSales]);
 
-  // Mini-CRM Clients Aggregation
+  // Mini-CRM Clients Aggregation (combines persistent directory + sales + direct product buyers)
   const clientProfiles = useMemo(() => {
     const today = new Date().toISOString().slice(0, 10);
     const map = new Map<
       string,
       {
         key: string;
+        directoryId?: string;
         nombre: string;
         telefono: string;
+        notas?: string;
         comprasCount: number;
         totalComprado: number;
         totalPagado: number;
@@ -224,11 +234,34 @@ export const SalesView: React.FC<SalesViewProps> = ({
       }
     >();
 
+    // 1. Seed all independently registered clients from state.clients
+    for (const c of state.clients ?? []) {
+      const cleanName = c.nombre.trim();
+      if (!cleanName) continue;
+      const key = cleanName.toLowerCase();
+      map.set(key, {
+        key,
+        directoryId: c.id,
+        nombre: cleanName,
+        telefono: c.telefono || '',
+        notas: c.notas,
+        comprasCount: 0,
+        totalComprado: 0,
+        totalPagado: 0,
+        deudaActual: 0,
+        tieneAtraso: false,
+        ultimaFecha: c.updatedAt ? c.updatedAt.slice(0, 10) : '',
+        sales: [],
+      });
+    }
+
+    // 2. Merge sales data into matching client profiles (or add if not yet in directory)
     for (const s of state.sales) {
-      const key = s.cliente.trim().toLowerCase() || 'sin-nombre';
+      const cleanName = s.cliente.trim() || 'Sin nombre';
+      const key = cleanName.toLowerCase();
       const existing = map.get(key) ?? {
         key,
-        nombre: s.cliente.trim() || 'Sin nombre',
+        nombre: cleanName,
         telefono: s.telefono || '',
         comprasCount: 0,
         totalComprado: 0,
@@ -243,7 +276,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
       existing.totalPagado = round2(existing.totalPagado + s.totalPagado);
       existing.deudaActual = round2(existing.deudaActual + s.saldoPendiente);
       if (s.telefono && !existing.telefono) existing.telefono = s.telefono;
-      if (s.fecha > existing.ultimaFecha) existing.ultimaFecha = s.fecha;
+      if (!existing.ultimaFecha || s.fecha > existing.ultimaFecha) existing.ultimaFecha = s.fecha;
       if (s.saldoPendiente > 0 && s.fechaProximoPago && s.fechaProximoPago < today) {
         existing.tieneAtraso = true;
       }
@@ -252,9 +285,12 @@ export const SalesView: React.FC<SalesViewProps> = ({
     }
 
     return Array.from(map.values()).sort(
-      (a, b) => b.deudaActual - a.deudaActual || b.totalComprado - a.totalComprado
+      (a, b) =>
+        b.deudaActual - a.deudaActual ||
+        b.totalComprado - a.totalComprado ||
+        a.nombre.localeCompare(b.nombre)
     );
-  }, [state.sales]);
+  }, [state.clients, state.sales]);
 
   // Cash Reconciliation (Arqueo de Caja by Collector x Payment Method)
   const arqueo = useMemo(() => {
@@ -414,10 +450,113 @@ export const SalesView: React.FC<SalesViewProps> = ({
 
       {subTab === 'clientes' ? (
         <div className="space-y-3">
+          {/* Top Bar for Registering Unlimited Independent Clients */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Directorio de Clientes ({clientProfiles.length})
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                Registra todos los clientes que quieras sin sobrescribir a los existentes; aparecerán disponibles al crear ventas o editar productos.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingClientId(null);
+                setClientDraftName('');
+                setClientDraftPhone('');
+                setClientDraftNotes('');
+                setNewClientFormOpen((v) => !v);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-brand-700"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {newClientFormOpen && !editingClientId ? 'Cerrar formulario' : 'Nuevo Cliente'}
+            </button>
+          </div>
+
+          {newClientFormOpen && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!clientDraftName.trim()) return;
+                saveClient({
+                  id: editingClientId ?? undefined,
+                  nombre: clientDraftName,
+                  telefono: clientDraftPhone,
+                  notas: clientDraftNotes,
+                });
+                setClientDraftName('');
+                setClientDraftPhone('');
+                setClientDraftNotes('');
+                setEditingClientId(null);
+                setNewClientFormOpen(false);
+              }}
+              className="grid grid-cols-1 gap-2.5 rounded-2xl border border-brand-200 bg-brand-50/40 p-4 shadow-sm sm:grid-cols-12"
+            >
+              <div className="sm:col-span-4">
+                <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                  Nombre del Cliente *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={clientDraftName}
+                  onChange={(e) => setClientDraftName(e.target.value)}
+                  placeholder="Ej. Esther Miranda"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                  WhatsApp / Teléfono
+                </label>
+                <input
+                  type="text"
+                  value={clientDraftPhone}
+                  onChange={(e) => setClientDraftPhone(e.target.value)}
+                  placeholder="Ej. 70712345"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                  Notas / Zona (Opcional)
+                </label>
+                <input
+                  type="text"
+                  value={clientDraftNotes}
+                  onChange={(e) => setClientDraftNotes(e.target.value)}
+                  placeholder="Ej. Revendedora zona norte"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                />
+              </div>
+              <div className="flex items-end gap-1.5 sm:col-span-2">
+                <button
+                  type="submit"
+                  className="flex-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
+                >
+                  {editingClientId ? 'Actualizar' : 'Guardar'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewClientFormOpen(false);
+                    setEditingClientId(null);
+                  }}
+                  className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </form>
+          )}
+
           {clientProfiles.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-14 text-center text-xs text-slate-500">
               <Users className="mx-auto mb-2 h-8 w-8 text-slate-300" />
-              Aún no hay clientes registrados en Ventas y Abonos.
+              Aún no hay clientes registrados. Toca "+ Nuevo Cliente" arriba para registrar el primero.
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -433,11 +572,13 @@ export const SalesView: React.FC<SalesViewProps> = ({
                   `Hola ${c.nombre}, ¿cómo estás? Te saludo de Cajas Amazon CBB.${c.deudaActual > 0 ? ` Te recuerdo tu saldo acumulado de ${formatBs(c.deudaActual)}.` : ''}`
                 )}`;
                 const reliability =
-                  c.deudaActual === 0
-                    ? { label: 'Puntual (100% al día)', cls: 'bg-emerald-100 text-emerald-800' }
-                    : c.tieneAtraso
-                      ? { label: 'Con atraso', cls: 'bg-rose-100 text-rose-800' }
-                      : { label: 'Saldo activo al día', cls: 'bg-amber-100 text-amber-900' };
+                  c.comprasCount === 0
+                    ? { label: 'Cliente registrado', cls: 'bg-sky-100 text-sky-800' }
+                    : c.deudaActual === 0
+                      ? { label: 'Puntual (100% al día)', cls: 'bg-emerald-100 text-emerald-800' }
+                      : c.tieneAtraso
+                        ? { label: 'Con atraso', cls: 'bg-rose-100 text-rose-800' }
+                        : { label: 'Saldo activo al día', cls: 'bg-amber-100 text-amber-900' };
 
                 return (
                   <div
@@ -449,8 +590,12 @@ export const SalesView: React.FC<SalesViewProps> = ({
                         <div>
                           <p className="text-sm font-extrabold text-slate-900">{c.nombre}</p>
                           <p className="text-[11px] text-slate-500">
-                            {c.telefono || 'Sin WhatsApp'} • Última compra: {c.ultimaFecha}
+                            {c.telefono || 'Sin WhatsApp'}
+                            {c.ultimaFecha ? ` • ${c.comprasCount > 0 ? `Última compra: ${c.ultimaFecha}` : `Registrado: ${c.ultimaFecha}`}` : ''}
                           </p>
+                          {c.notas && (
+                            <p className="mt-0.5 text-[10px] italic text-slate-400">{c.notas}</p>
+                          )}
                         </div>
                         <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${reliability.cls}`}>
                           {reliability.label}
@@ -496,18 +641,50 @@ export const SalesView: React.FC<SalesViewProps> = ({
                     </div>
 
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-100 pt-2.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setClientFilter(c.nombre);
-                          setPaymentFilter('ALL');
-                          setSubTab('operaciones');
-                        }}
-                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
-                      >
-                        <ShoppingBag className="h-3.5 w-3.5 text-brand-600" />
-                        Ver compras ({c.comprasCount})
-                      </button>
+                      <div className="inline-flex items-center gap-1">
+                        {c.comprasCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setClientFilter(c.nombre);
+                              setPaymentFilter('ALL');
+                              setSubTab('operaciones');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                          >
+                            <ShoppingBag className="h-3.5 w-3.5 text-brand-600" />
+                            Compras ({c.comprasCount})
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingClientId(c.directoryId ?? null);
+                            setClientDraftName(c.nombre);
+                            setClientDraftPhone(c.telefono);
+                            setClientDraftNotes(c.notas ?? '');
+                            setNewClientFormOpen(true);
+                          }}
+                          title="Editar datos de contacto de este cliente"
+                          className="rounded-xl border border-slate-200 bg-slate-50 p-1.5 text-slate-600 hover:bg-slate-100 hover:text-brand-600"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </button>
+                        {c.directoryId && c.comprasCount === 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (window.confirm(`¿Eliminar a "${c.nombre}" del directorio?`)) {
+                                deleteClient(c.directoryId!);
+                              }
+                            }}
+                            title="Eliminar cliente del directorio"
+                            className="rounded-xl border border-rose-200 bg-rose-50 p-1.5 text-rose-600 hover:bg-rose-100"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
                       <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"

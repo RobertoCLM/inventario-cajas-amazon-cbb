@@ -3,6 +3,7 @@ import {
   AppState,
   AuditEntry,
   Box,
+  ClientRecord,
   CloudSyncConfig,
   PaymentMethod,
   PaymentRecord,
@@ -187,6 +188,17 @@ interface InventoryContextValue {
   deletePaymentFromSale: (saleId: string, paymentId: string) => void;
   toggleSaleDelivered: (saleId: string, entregado: boolean) => void;
   deleteSale: (saleId: string) => void;
+  updateSaleBuyer: (saleId: string, cliente: string, telefono?: string) => void;
+  unlinkProductFromSale: (productId: string) => void;
+
+  // Clients directory actions (unlimited independent clients)
+  saveClient: (payload: {
+    id?: string;
+    nombre: string;
+    telefono?: string;
+    notas?: string;
+  }) => ClientRecord;
+  deleteClient: (clientId: string) => void;
 
   // Excel & PDF export
   importExcelFile: (
@@ -661,6 +673,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       boxes: state.boxes,
       products: state.products,
       sales: state.sales,
+      clients: state.clients ?? [],
       deletedIds: state.deletedIds,
       paymentQrs: state.cloudConfig.paymentQrs ?? [],
     });
@@ -737,6 +750,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           boxes: stateToSave.boxes,
           products: stateToSave.products,
           sales: stateToSave.sales,
+          clients: stateToSave.clients ?? [],
           deletedIds: stateToSave.deletedIds,
           paymentQrs: stateToSave.cloudConfig.paymentQrs ?? [],
         });
@@ -758,6 +772,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     googleSession,
     pushToast,
     state.boxes,
+    state.clients,
     state.cloudConfig.autoSyncDrive,
     state.cloudConfig.paymentQrs,
     state.deletedIds,
@@ -1276,11 +1291,29 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           [...splitProductsToAdd, ...updatedBaseProducts],
           [newSale, ...prev.sales]
         );
+        // Auto-register buyer into persistent clients directory without overwriting existing clients
+        const prevClients = prev.clients ?? [];
+        const buyerLower = newSale.cliente.trim().toLowerCase();
+        const hasBuyer =
+          !buyerLower ||
+          prevClients.some((c) => c.nombre.trim().toLowerCase() === buyerLower);
+        const nextClients = hasBuyer
+          ? prevClients
+          : [
+              {
+                id: createId('cli'),
+                nombre: newSale.cliente.trim(),
+                telefono: newSale.telefono.trim(),
+                updatedAt: nowIso,
+              },
+              ...prevClients,
+            ];
         return {
           ...prev,
           updatedAt: nowIso,
           products: synced.products,
           sales: synced.sales,
+          clients: nextClients,
         };
       });
 
@@ -1588,6 +1621,188 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         title: entregado
           ? 'Venta marcada como Entregada (estados actualizados)'
           : 'Venta marcada como No Entregada / Reservada',
+      });
+    },
+    [pushToast]
+  );
+
+  const saveClient = useCallback(
+    (payload: { id?: string; nombre: string; telefono?: string; notas?: string }): ClientRecord => {
+      const nowIso = new Date().toISOString();
+      const cleanName = payload.nombre.trim();
+      const cleanPhone = (payload.telefono ?? '').trim();
+      const cleanNotes = (payload.notas ?? '').trim();
+
+      const existingById = payload.id
+        ? (stateRef.current.clients ?? []).find((c) => c.id === payload.id)
+        : undefined;
+      const record: ClientRecord = {
+        id: existingById?.id ?? payload.id ?? createId('cli'),
+        nombre: cleanName || 'Cliente sin nombre',
+        telefono: cleanPhone,
+        notas: cleanNotes || undefined,
+        updatedAt: nowIso,
+      };
+
+      setState((prev) => {
+        const list = prev.clients ?? [];
+        const exists = list.some((c) => c.id === record.id);
+        const nextClients = exists
+          ? list.map((c) => (c.id === record.id ? record : c))
+          : [record, ...list];
+        return {
+          ...prev,
+          updatedAt: nowIso,
+          clients: nextClients,
+        };
+      });
+
+      pushToast({
+        type: 'success',
+        title: existingById ? `Cliente "${record.nombre}" actualizado` : `Cliente "${record.nombre}" registrado`,
+        detail: cleanPhone ? `WhatsApp: ${cleanPhone}` : undefined,
+      });
+
+      return record;
+    },
+    [pushToast]
+  );
+
+  const deleteClient = useCallback(
+    (clientId: string) => {
+      const nowIso = new Date().toISOString();
+      setState((prev) => ({
+        ...prev,
+        updatedAt: nowIso,
+        clients: (prev.clients ?? []).filter((c) => c.id !== clientId),
+        deletedIds: {
+          boxes: prev.deletedIds?.boxes ?? [],
+          products: prev.deletedIds?.products ?? [],
+          sales: prev.deletedIds?.sales ?? [],
+          payments: prev.deletedIds?.payments ?? [],
+          clients: Array.from(new Set([...(prev.deletedIds?.clients ?? []), clientId])),
+        },
+      }));
+      pushToast({ type: 'info', title: 'Cliente eliminado del directorio' });
+    },
+    [pushToast]
+  );
+
+  const updateSaleBuyer = useCallback(
+    (saleId: string, cliente: string, telefono?: string) => {
+      const nowIso = new Date().toISOString();
+      const cleanName = cliente.trim() || 'Cliente sin nombre';
+      const cleanPhone = (telefono ?? '').trim();
+      setState((prev) => {
+        const nextSales = prev.sales.map((s) =>
+          s.id === saleId
+            ? {
+                ...s,
+                cliente: cleanName,
+                telefono: cleanPhone || s.telefono,
+                updatedAt: nowIso,
+              }
+            : s
+        );
+        const existingClients = prev.clients ?? [];
+        const hasClient = existingClients.some(
+          (c) => c.nombre.trim().toLowerCase() === cleanName.toLowerCase()
+        );
+        const nextClients = hasClient
+          ? existingClients
+          : [
+              {
+                id: createId('cli'),
+                nombre: cleanName,
+                telefono: cleanPhone,
+                updatedAt: nowIso,
+              },
+              ...existingClients,
+            ];
+        return {
+          ...prev,
+          updatedAt: nowIso,
+          sales: nextSales,
+          clients: nextClients,
+        };
+      });
+      pushToast({
+        type: 'success',
+        title: `Comprador actualizado en ${saleId}`,
+        detail: `Nuevo cliente: ${cleanName}`,
+      });
+    },
+    [pushToast]
+  );
+
+  const unlinkProductFromSale = useCallback(
+    (productId: string) => {
+      const nowIso = new Date().toISOString();
+      setState((prev) => {
+        const prod = prev.products.find((p) => p.id === productId);
+        if (!prod?.ventaId) return prev;
+        const saleId = prod.ventaId;
+        const targetSale = prev.sales.find((s) => s.id === saleId);
+
+        const releasedProducts = prev.products.map((p) =>
+          p.id === productId
+            ? {
+                ...p,
+                ventaId: null,
+                estado: 'Disponible' as const,
+                precioVendidoReal: 0,
+                compradorNombre: undefined,
+                compradorTelefono: undefined,
+                updatedAt: nowIso,
+              }
+            : p
+        );
+
+        let nextSales = prev.sales;
+        let nextDeletedSales = prev.deletedIds?.sales ?? [];
+
+        if (targetSale) {
+          const remainingItems = targetSale.items.filter((i) => i.productId !== productId);
+          if (remainingItems.length === 0 && targetSale.tipoVenta !== 'lote_libre') {
+            nextSales = prev.sales.filter((s) => s.id !== saleId);
+            nextDeletedSales = Array.from(new Set([...nextDeletedSales, saleId]));
+          } else {
+            const removedItem = targetSale.items.find((i) => i.productId === productId);
+            const nextTotal = round2(
+              Math.max(0, targetSale.totalVenta - (removedItem?.precioAcordado ?? 0))
+            );
+            nextSales = prev.sales.map((s) =>
+              s.id === saleId
+                ? recalculateSale({
+                    ...s,
+                    items: remainingItems,
+                    totalVenta: nextTotal,
+                    updatedAt: nowIso,
+                  })
+                : s
+            );
+          }
+        }
+
+        const synced = syncProductsAndSales(releasedProducts, nextSales);
+        return {
+          ...prev,
+          updatedAt: nowIso,
+          products: synced.products,
+          sales: synced.sales,
+          deletedIds: {
+            boxes: prev.deletedIds?.boxes ?? [],
+            products: prev.deletedIds?.products ?? [],
+            sales: nextDeletedSales,
+            payments: prev.deletedIds?.payments ?? [],
+            clients: prev.deletedIds?.clients ?? [],
+          },
+        };
+      });
+      pushToast({
+        type: 'info',
+        title: 'Producto desvinculado de la venta anterior',
+        detail: 'Ahora puedes asignarlo a otro cliente o editarlo libremente.',
       });
     },
     [pushToast]
@@ -2454,6 +2669,10 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       deletePaymentFromSale,
       toggleSaleDelivered,
       deleteSale,
+      updateSaleBuyer,
+      unlinkProductFromSale,
+      saveClient,
+      deleteClient,
       importExcelFile,
       loadWorkspaceSamples,
       exportExcel,
@@ -2511,6 +2730,10 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       deletePaymentFromSale,
       toggleSaleDelivered,
       deleteSale,
+      updateSaleBuyer,
+      unlinkProductFromSale,
+      saveClient,
+      deleteClient,
       importExcelFile,
       loadWorkspaceSamples,
       exportExcel,

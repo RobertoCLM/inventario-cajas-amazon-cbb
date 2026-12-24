@@ -852,16 +852,44 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     {/* Status + Inline Partial/Seña */}
                     <div className="mt-2.5 space-y-1.5">
                       {p.ventaId ? (
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab('sales')}
-                          className={`inline-flex w-full items-center justify-between rounded-xl border px-3 py-1.5 text-xs font-bold ${STATUS_STYLE[p.estado]}`}
-                        >
-                          <span>{p.estado}</span>
-                          <span className="font-mono text-[11px]">{p.ventaId}</span>
-                        </button>
+                        <div className="space-y-1">
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('sales')}
+                            className={`inline-flex w-full items-center justify-between rounded-xl border px-3 py-1.5 text-xs font-bold ${STATUS_STYLE[p.estado]}`}
+                          >
+                            <span>{p.estado}</span>
+                            <span className="font-mono text-[11px]">{p.ventaId}</span>
+                          </button>
+                          {salesMap.get(p.ventaId)?.cliente && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingProduct(p);
+                                setModalOpen(true);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-800 hover:bg-indigo-100"
+                              title="Clic para corregir comprador"
+                            >
+                              Cliente: {salesMap.get(p.ventaId)?.cliente}
+                            </button>
+                          )}
+                        </div>
                       ) : (
                         <>
+                          {p.compradorNombre && p.estado !== 'Disponible' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingProduct(p);
+                                setModalOpen(true);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-800 hover:bg-indigo-100"
+                              title="Clic para corregir comprador"
+                            >
+                              Cliente: {p.compradorNombre}
+                            </button>
+                          )}
                           <select
                             value={p.estado}
                             onChange={(e) => {
@@ -1305,6 +1333,19 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                               <span>{p.estado}</span>
                               <span className="font-mono text-[10px] opacity-80">({p.ventaId})</span>
                             </button>
+                            {salesMap.get(p.ventaId)?.cliente && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingProduct(p);
+                                  setModalOpen(true);
+                                }}
+                                title="Clic para editar o corregir comprador"
+                                className="inline-flex w-fit items-center gap-1 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 hover:bg-indigo-100"
+                              >
+                                Cliente: {salesMap.get(p.ventaId)?.cliente}
+                              </button>
+                            )}
                             {p.estado === 'Reservado' && (
                               <span
                                 className={`inline-flex w-fit items-center rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
@@ -1321,6 +1362,19 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                           </div>
                         ) : (
                           <div className="space-y-1">
+                            {p.compradorNombre && p.estado !== 'Disponible' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingProduct(p);
+                                  setModalOpen(true);
+                                }}
+                                title="Clic para editar o corregir comprador"
+                                className="inline-flex w-fit items-center gap-1 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 hover:bg-indigo-100"
+                              >
+                                Cliente: {p.compradorNombre}
+                              </button>
+                            )}
                             <select
                               value={p.estado}
                               onChange={(e) => {

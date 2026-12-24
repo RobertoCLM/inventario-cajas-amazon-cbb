@@ -56,8 +56,9 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
   const [aiDraftPreviewImg, setAiDraftPreviewImg] = useState<string | null>(null);
 
   const [saleMode, setSaleMode] = useState<SaleType>('articulos');
+  const [itemBoxFilter, setItemBoxFilter] = useState<string | 'ALL'>('ALL');
   const [itemStatusFilter, setItemStatusFilter] = useState<
-    'ALL' | 'Entregado (Pago Parcial)' | 'Disponible' | 'Reservado'
+    'ALL' | 'Entregado (Pago Parcial)' | 'Disponible' | 'Reservado' | 'VENDIDO_SIN_CLIENTE'
   >('ALL');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [qtyByProductId, setQtyByProductId] = useState<Record<string, number>>({});
@@ -84,12 +85,22 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
   const [abonoNota, setAbonoNota] = useState('Pago #1 (Inicial)');
   const [notas, setNotas] = useState('');
 
-  // Known clients for instant autocomplete (Name + WhatsApp + active debt warning)
+  // Known clients for instant autocomplete (combines persistent clients directory + sales history)
   const knownClients = useMemo(() => {
     const map = new Map<
       string,
       { cliente: string; telefono: string; compras: number; deuda: number }
     >();
+    for (const c of state.clients ?? []) {
+      const name = (c.nombre || '').trim();
+      if (!name) continue;
+      map.set(name.toLowerCase(), {
+        cliente: name,
+        telefono: c.telefono || '',
+        compras: 0,
+        deuda: 0,
+      });
+    }
     for (const s of state.sales) {
       const name = (s.cliente || '').trim();
       if (!name) continue;
@@ -108,8 +119,10 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
         });
       }
     }
-    return Array.from(map.values()).sort((a, b) => b.compras - a.compras);
-  }, [state.sales]);
+    return Array.from(map.values()).sort(
+      (a, b) => b.compras - a.compras || a.cliente.localeCompare(b.cliente)
+    );
+  }, [state.clients, state.sales]);
 
   const matchingClients = useMemo(() => {
     const q = cliente.trim().toLowerCase();
@@ -151,11 +164,27 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
         return (
           p.estado === 'Entregado (Pago Parcial)' ||
           p.estado === 'Disponible' ||
-          p.estado === 'Reservado'
+          p.estado === 'Reservado' ||
+          p.estado === 'Vendido (100% pagado)'
         );
       }),
     [state.products]
   );
+
+  const boxEligibleCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of eligibleProducts) {
+      if (itemStatusFilter === 'VENDIDO_SIN_CLIENTE') {
+        if (p.estado !== 'Vendido (100% pagado)') continue;
+      } else if (itemStatusFilter === 'ALL') {
+        if (p.estado === 'Vendido (100% pagado)') continue;
+      } else if (p.estado !== itemStatusFilter) {
+        continue;
+      }
+      map.set(p.boxId, (map.get(p.boxId) ?? 0) + 1);
+    }
+    return map;
+  }, [eligibleProducts, itemStatusFilter]);
 
   const boxMap = useMemo(() => new Map(state.boxes.map((b) => [b.id, b])), [state.boxes]);
 
@@ -177,6 +206,7 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
       preselectedItems.length > 0 && preselectedItems.every((p) => p.estado === 'Reservado');
 
     setSaleMode('articulos');
+    setItemBoxFilter(selectedBoxId);
     setItemStatusFilter('ALL');
     setSelectedIds(validPreselected);
     const initQtys: Record<string, number> = {};
@@ -284,11 +314,19 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
   const filteredAvailable = useMemo(() => {
     const q = search.trim().toLowerCase();
     return eligibleProducts.filter((p) => {
-      if (itemStatusFilter !== 'ALL' && p.estado !== itemStatusFilter) return false;
+      if (itemBoxFilter !== 'ALL' && p.boxId !== itemBoxFilter) return false;
+      if (itemStatusFilter === 'VENDIDO_SIN_CLIENTE') {
+        if (p.estado !== 'Vendido (100% pagado)') return false;
+      } else if (itemStatusFilter === 'ALL') {
+        // By default hide already-sold items unless explicitly switching to "Vendidos sin cliente"
+        if (p.estado === 'Vendido (100% pagado)' && !selectedIds.includes(p.id)) return false;
+      } else if (p.estado !== itemStatusFilter) {
+        return false;
+      }
       if (q && !`${p.codigo} ${p.nombre} ${p.categoria}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [eligibleProducts, itemStatusFilter, search]);
+  }, [eligibleProducts, itemBoxFilter, itemStatusFilter, search, selectedIds]);
 
   if (!open) return null;
 
@@ -1005,31 +1043,52 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
               <>
                 <div className="mb-2 flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    1. Ítems ({eligibleProducts.length})
+                    1. Ítems ({filteredAvailable.length})
                   </span>
                   <span className="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-bold text-brand-700">
                     {selectedIds.length} seleccionados
                   </span>
                 </div>
 
-                <div className="relative mb-2">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Buscar ítem..."
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-xs focus:border-brand-500 focus:bg-white focus:outline-none"
-                  />
+                {/* Direct Box Filter inside CreateSaleModal */}
+                <div className="mb-2 grid grid-cols-12 gap-1.5">
+                  <select
+                    aria-label="Filtrar ítems por caja"
+                    value={itemBoxFilter}
+                    onChange={(e) => setItemBoxFilter(e.target.value)}
+                    className="col-span-5 rounded-xl border border-brand-200 bg-brand-50/50 px-2 py-2 text-[11px] font-bold text-brand-900 focus:border-brand-500 focus:outline-none"
+                  >
+                    <option value="ALL">
+                      Todas cajas (
+                      {Array.from(boxEligibleCounts.values()).reduce((a, b) => a + b, 0)})
+                    </option>
+                    {state.boxes.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.codigo} ({boxEligibleCounts.get(b.id) ?? 0})
+                      </option>
+                    ))}
+                  </select>
+
+                  <div className="relative col-span-7">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Buscar ítem..."
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-8 pr-2.5 text-xs focus:border-brand-500 focus:bg-white focus:outline-none"
+                    />
+                  </div>
                 </div>
 
                 <div className="mb-2.5 flex flex-wrap gap-1">
                   {(
                     [
-                      ['ALL', 'Todos'],
-                      ['Entregado (Pago Parcial)', 'Pago Parcial'],
+                      ['ALL', 'Disponibles/Activos'],
                       ['Disponible', 'Disponibles'],
+                      ['Entregado (Pago Parcial)', 'Pago Parcial'],
                       ['Reservado', 'Reservados'],
+                      ['VENDIDO_SIN_CLIENTE', 'Vendidos sin cliente'],
                     ] as const
                   ).map(([val, lbl]) => (
                     <button
@@ -1038,7 +1097,9 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                       onClick={() => setItemStatusFilter(val)}
                       className={`rounded-lg px-2 py-1 text-[10px] font-bold transition ${
                         itemStatusFilter === val
-                          ? 'bg-slate-900 text-white'
+                          ? val === 'VENDIDO_SIN_CLIENTE'
+                            ? 'bg-emerald-700 text-white'
+                            : 'bg-slate-900 text-white'
                           : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                       }`}
                     >

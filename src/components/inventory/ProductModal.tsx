@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Camera, Loader2, Sparkles, Trash2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Camera, Loader2, Sparkles, Trash2, Unlink, UserCheck, X } from 'lucide-react';
 import { Product, ProductStatus, RotationTier } from '../../types/inventory';
 import { useInventory } from '../../context/InventoryContext';
 import {
@@ -32,6 +32,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
     saveProduct,
     uploadProductPhoto,
     removeProductPhoto,
+    updateSaleBuyer,
+    unlinkProductFromSale,
+    saveClient,
     setActiveTab,
     pushToast,
   } = useInventory();
@@ -56,7 +59,35 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   );
   const [montoSena, setMontoSena] = useState(0);
   const [fechaSena, setFechaSena] = useState(() => new Date().toISOString().slice(0, 10));
+  const [compradorNombre, setCompradorNombre] = useState('');
+  const [compradorTelefono, setCompradorTelefono] = useState('');
   const [fotoKey, setFotoKey] = useState<string | undefined>(undefined);
+
+  const linkedSale = useMemo(
+    () => (editingProduct?.ventaId ? state.sales.find((s) => s.id === editingProduct.ventaId) ?? null : null),
+    [editingProduct?.ventaId, state.sales]
+  );
+
+  const knownClients = useMemo(() => {
+    const map = new Map<string, { nombre: string; telefono: string }>();
+    for (const c of state.clients ?? []) {
+      const n = c.nombre.trim();
+      if (n) map.set(n.toLowerCase(), { nombre: n, telefono: c.telefono || '' });
+    }
+    for (const s of state.sales) {
+      const n = s.cliente.trim();
+      if (n && !map.has(n.toLowerCase())) {
+        map.set(n.toLowerCase(), { nombre: n, telefono: s.telefono || '' });
+      }
+    }
+    for (const p of state.products) {
+      const n = (p.compradorNombre || '').trim();
+      if (n && !map.has(n.toLowerCase())) {
+        map.set(n.toLowerCase(), { nombre: n, telefono: p.compradorTelefono || '' });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.nombre.localeCompare(b.nombre));
+  }, [state.clients, state.products, state.sales]);
   const [fotoNombre, setFotoNombre] = useState<string | undefined>(undefined);
   const [uploadNote, setUploadNote] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -81,6 +112,11 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       setFechaPagoParcial(editingProduct.fechaPagoParcial || today);
       setMontoSena(editingProduct.montoSena ?? 0);
       setFechaSena(editingProduct.fechaSena || today);
+      const saleForProd = editingProduct.ventaId
+        ? state.sales.find((s) => s.id === editingProduct.ventaId)
+        : undefined;
+      setCompradorNombre(saleForProd?.cliente ?? editingProduct.compradorNombre ?? '');
+      setCompradorTelefono(saleForProd?.telefono ?? editingProduct.compradorTelefono ?? '');
       setFotoKey(editingProduct.fotoKey);
       setFotoNombre(editingProduct.fotoNombre);
       setUploadNote('');
@@ -110,6 +146,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       setFechaPagoParcial(today);
       setMontoSena(0);
       setFechaSena(today);
+      setCompradorNombre('');
+      setCompradorTelefono('');
       setFotoKey(undefined);
       setFotoNombre(undefined);
       setUploadNote('');
@@ -223,9 +261,32 @@ export const ProductModal: React.FC<ProductModalProps> = ({
           ? fechaSena || new Date().toISOString().slice(0, 10)
           : undefined,
       ventaId: editingProduct?.ventaId ?? null,
+      compradorNombre: estado === 'Disponible' ? undefined : compradorNombre.trim() || undefined,
+      compradorTelefono: estado === 'Disponible' ? undefined : compradorTelefono.trim() || undefined,
     };
 
     saveProduct(product);
+
+    // If linked to a Sale and user corrected the buyer, update the Sale's buyer cleanly
+    if (linkedSale && compradorNombre.trim()) {
+      const changed =
+        compradorNombre.trim() !== linkedSale.cliente.trim() ||
+        compradorTelefono.trim() !== linkedSale.telefono.trim();
+      if (changed) {
+        updateSaleBuyer(linkedSale.id, compradorNombre.trim(), compradorTelefono.trim());
+      }
+    } else if (!linkedSale && estado !== 'Disponible' && compradorNombre.trim()) {
+      // Ensure buyer is registered in persistent Clients directory (never overwrites existing clients)
+      const existsInDir = (state.clients ?? []).some(
+        (c) => c.nombre.trim().toLowerCase() === compradorNombre.trim().toLowerCase()
+      );
+      if (!existsInDir) {
+        saveClient({
+          nombre: compradorNombre.trim(),
+          telefono: compradorTelefono.trim(),
+        });
+      }
+    }
     onClose();
   };
 
@@ -580,6 +641,98 @@ export const ProductModal: React.FC<ProductModalProps> = ({
               )}
             </div>
           </div>
+
+          {/* Editable Buyer / Client Section (fixes buyer mistakes directly in Inventario) */}
+          {(estado !== 'Disponible' || isLinkedToSale) && (
+            <div className="space-y-2.5 rounded-xl border border-indigo-200 bg-indigo-50/45 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="flex items-center gap-1.5 text-xs font-extrabold text-indigo-950">
+                    <UserCheck className="h-4 w-4 text-indigo-600" />
+                    ¿Quién compró este producto? (Editable)
+                  </p>
+                  <p className="text-[11px] text-indigo-900/75">
+                    {linkedSale
+                      ? `Vinculado a ${linkedSale.id}. Si hubo error de cliente, corrígelo aquí o desvincula este ítem.`
+                      : 'Asigna o corrige el cliente directamente aquí (se guarda sin reemplazar a otros clientes).'}
+                  </p>
+                </div>
+                {linkedSale && editingProduct && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          `¿Desvincular "${editingProduct.codigo}" de la venta ${linkedSale.id} (${linkedSale.cliente}) para poder asignarlo a otro cliente?`
+                        )
+                      ) {
+                        unlinkProductFromSale(editingProduct.id);
+                        onClose();
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-50"
+                  >
+                    <Unlink className="h-3.5 w-3.5" />
+                    Desvincular de {linkedSale.id}
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                    Nombre del Comprador / Cliente
+                  </label>
+                  <input
+                    type="text"
+                    value={compradorNombre}
+                    onChange={(e) => setCompradorNombre(e.target.value)}
+                    placeholder="Ej. Esther Miranda"
+                    className="w-full rounded-xl border border-indigo-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                    WhatsApp / Teléfono
+                  </label>
+                  <input
+                    type="text"
+                    value={compradorTelefono}
+                    onChange={(e) => setCompradorTelefono(e.target.value)}
+                    placeholder="Ej. 70712345"
+                    className="w-full rounded-xl border border-indigo-200 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {knownClients.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                  <span className="text-[10px] font-bold text-slate-500">Clientes registrados:</span>
+                  {knownClients.slice(0, 8).map((c) => {
+                    const active =
+                      compradorNombre.trim().toLowerCase() === c.nombre.toLowerCase();
+                    return (
+                      <button
+                        key={c.nombre}
+                        type="button"
+                        onClick={() => {
+                          setCompradorNombre(c.nombre);
+                          if (c.telefono) setCompradorTelefono(c.telefono);
+                        }}
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
+                          active
+                            ? 'bg-indigo-600 text-white'
+                            : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-indigo-100'
+                        }`}
+                      >
+                        {c.nombre}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="flex items-center justify-between border-t border-slate-200 pt-4">
             <span className="text-xs text-slate-500">

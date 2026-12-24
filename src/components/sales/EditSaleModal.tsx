@@ -13,6 +13,7 @@ export const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose }) =
   const { state, updateSale } = useInventory();
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [itemBoxFilter, setItemBoxFilter] = useState<string | 'ALL'>('ALL');
   const [search, setSearch] = useState('');
   const [loteBoxId, setLoteBoxId] = useState('');
   const [loteDescripcion, setLoteDescripcion] = useState('');
@@ -40,6 +41,7 @@ export const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose }) =
   useEffect(() => {
     if (!sale) return;
     setSelectedIds(sale.items.map((i) => i.productId));
+    setItemBoxFilter('ALL');
     setSearch('');
     setLoteBoxId(sale.boxId ?? '');
     setLoteDescripcion(sale.loteDescripcion ?? '');
@@ -69,11 +71,12 @@ export const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose }) =
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return selectableProducts;
-    return selectableProducts.filter((p) =>
-      `${p.codigo} ${p.nombre} ${p.categoria}`.toLowerCase().includes(q)
-    );
-  }, [selectableProducts, search]);
+    return selectableProducts.filter((p) => {
+      if (itemBoxFilter !== 'ALL' && p.boxId !== itemBoxFilter) return false;
+      if (q && !`${p.codigo} ${p.nombre} ${p.categoria}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [itemBoxFilter, selectableProducts, search]);
 
   if (!sale) return null;
 
@@ -249,15 +252,30 @@ export const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose }) =
                   </span>
                 </div>
 
-                <div className="relative mb-3">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Buscar ítem..."
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-xs focus:border-brand-500 focus:bg-white focus:outline-none"
-                  />
+                <div className="mb-3 grid grid-cols-12 gap-1.5">
+                  <select
+                    aria-label="Filtrar ítems por caja en edición"
+                    value={itemBoxFilter}
+                    onChange={(e) => setItemBoxFilter(e.target.value)}
+                    className="col-span-5 rounded-xl border border-brand-200 bg-brand-50/50 px-2 py-2 text-[11px] font-bold text-brand-900"
+                  >
+                    <option value="ALL">Todas ({selectableProducts.length})</option>
+                    {state.boxes.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.codigo}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="relative col-span-7">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Buscar ítem..."
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-8 pr-2.5 text-xs focus:border-brand-500 focus:bg-white focus:outline-none"
+                    />
+                  </div>
                 </div>
 
                 <div className="max-h-80 flex-1 space-y-1.5 overflow-y-auto pr-1">

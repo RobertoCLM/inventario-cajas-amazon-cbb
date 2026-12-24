@@ -58,6 +58,8 @@ export interface Product {
   publicado?: boolean; // Si ya fue publicado en Facebook Marketplace / WhatsApp / TikTok
   fechaPublicacion?: string; // YYYY-MM-DD fecha de publicación
   ventaId?: string | null; // FK to Sale (Ventas_y_Abonos)
+  compradorNombre?: string; // Cliente asignado directo en Inventario (editable por si hubo error)
+  compradorTelefono?: string; // WhatsApp del comprador asignado en Inventario
   notas?: string;
   updatedAt?: string;
 }
@@ -116,11 +118,20 @@ export interface SavedPaymentQr {
   photoKey: string; // Stored in IndexedDB & synced to Drive under QR_COBRO/
 }
 
+export interface ClientRecord {
+  id: string;
+  nombre: string;
+  telefono: string;
+  notas?: string;
+  updatedAt?: string;
+}
+
 export interface DeletedRegistry {
   boxes: string[];
   products: string[];
   sales: string[];
   payments?: string[];
+  clients?: string[];
 }
 
 export interface AuditEntry {
@@ -156,6 +167,7 @@ export interface AppState {
   boxes: Box[];
   products: Product[];
   sales: Sale[];
+  clients?: ClientRecord[];
   auditLogs: AuditEntry[];
   cloudConfig: CloudSyncConfig;
   deletedIds?: DeletedRegistry;

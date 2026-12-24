@@ -1,4 +1,13 @@
-import { AppState, Box, BoxExpense, DeletedRegistry, PaymentRecord, Product, Sale } from '../types/inventory';
+import {
+  AppState,
+  Box,
+  BoxExpense,
+  ClientRecord,
+  DeletedRegistry,
+  PaymentRecord,
+  Product,
+  Sale,
+} from '../types/inventory';
 import { recalculateSale, syncProductsAndSales } from './businessRules';
 
 function ts(iso: string | undefined): number {
@@ -36,6 +45,7 @@ function mergeDeleted(a?: DeletedRegistry, b?: DeletedRegistry): DeletedRegistry
     products: Array.from(new Set([...(a?.products ?? []), ...(b?.products ?? [])])).slice(-500),
     sales: Array.from(new Set([...(a?.sales ?? []), ...(b?.sales ?? [])])).slice(-300),
     payments: Array.from(new Set([...(a?.payments ?? []), ...(b?.payments ?? [])])).slice(-400),
+    clients: Array.from(new Set([...(a?.clients ?? []), ...(b?.clients ?? [])])).slice(-300),
   };
 }
 
@@ -53,6 +63,7 @@ export function mergeAppStates(
   const delProducts = new Set(deleted.products);
   const delSales = new Set(deleted.sales);
   const delPayments = new Set(deleted.payments ?? []);
+  const delClients = new Set(deleted.clients ?? []);
 
   let hadRemoteChanges = false;
   let localAheadOfRemote = false;
@@ -163,6 +174,29 @@ export function mergeAppStates(
 
   const synced = syncProductsAndSales(Array.from(prodMap.values()), Array.from(saleMap.values()));
 
+  // 4. Merge Clients directory by ID
+  const clientMap = new Map<string, ClientRecord>();
+  for (const rc of remote.clients ?? []) {
+    if (!delClients.has(rc.id)) clientMap.set(rc.id, rc);
+  }
+  for (const lc of local.clients ?? []) {
+    if (delClients.has(lc.id)) continue;
+    const existing = clientMap.get(lc.id);
+    if (!existing) {
+      localAheadOfRemote = true;
+      clientMap.set(lc.id, lc);
+    } else {
+      const remoteNewer = ts(existing.updatedAt) > ts(lc.updatedAt);
+      if (remoteNewer) {
+        hadRemoteChanges = true;
+        clientMap.set(lc.id, existing);
+      } else {
+        if (ts(lc.updatedAt) > ts(existing.updatedAt)) localAheadOfRemote = true;
+        clientMap.set(lc.id, lc);
+      }
+    }
+  }
+
   // Merge paymentQrs metadata by id
   const qrMap = new Map(
     (remote.cloudConfig?.paymentQrs ?? []).map((q) => [q.id, q])
@@ -176,6 +210,7 @@ export function mergeAppStates(
     boxes: Array.from(boxMap.values()),
     products: synced.products,
     sales: synced.sales,
+    clients: Array.from(clientMap.values()),
     deletedIds: deleted,
     cloudConfig: {
       ...local.cloudConfig,
