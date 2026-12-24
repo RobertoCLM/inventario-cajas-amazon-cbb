@@ -93,6 +93,7 @@ export type SaleType = 'articulos' | 'lote_libre';
 
 export interface Sale {
   id: string; // e.g., VTA-0001 o LOT-0001
+  loteNombre?: string; // Ej. "Lote 1", "Lote 2" — agrupación por cliente para cuotas
   tipoVenta?: SaleType; // 'articulos' (ítems específicos) | 'lote_libre' (lote para cliente sin SKU específico)
   boxId?: string | null; // Caja asociada cuando es lote_libre (para KPIs de recuperación)
   loteDescripcion?: string; // Ej. "Lote 12 artículos surtidos — Revendedor"

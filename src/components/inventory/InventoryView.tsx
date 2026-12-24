@@ -76,6 +76,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     deleteProduct,
     applyBulkDiscount,
     uploadProductPhoto,
+    updateSaleItemPrice,
     setActiveTab,
     pushToast,
   } = useInventory();
@@ -98,10 +99,59 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [photoSheetProduct, setPhotoSheetProduct] = useState<Product | null>(null);
   const [adModalProducts, setAdModalProducts] = useState<Product[]>([]);
+  const [inlinePriceEdit, setInlinePriceEdit] = useState<{
+    productId: string;
+    field: 'precioMenor' | 'precioMayor' | 'precioFinal' | 'precioVendidoReal';
+    draft: string;
+  } | null>(null);
   const isMobile = useIsMobileOrTouch();
   const [viewMode, setViewMode] = useState<'cards' | 'table'>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'cards' : 'table'
   );
+
+  const startInlinePrice = (
+    p: Product,
+    field: 'precioMenor' | 'precioMayor' | 'precioFinal' | 'precioVendidoReal'
+  ) => {
+    setInlinePriceEdit({
+      productId: p.id,
+      field,
+      draft: String(p[field] ?? 0),
+    });
+  };
+
+  const commitInlinePrice = (p: Product) => {
+    if (!inlinePriceEdit || inlinePriceEdit.productId !== p.id) return;
+    const raw = inlinePriceEdit.draft.trim().replace(',', '.');
+    const parsed = round2(Math.max(0, Number(raw) || 0));
+    const field = inlinePriceEdit.field;
+    setInlinePriceEdit(null);
+
+    if (field === 'precioVendidoReal' && p.ventaId) {
+      if (parsed !== p.precioVendidoReal) {
+        updateSaleItemPrice(p.ventaId, p.id, parsed);
+      }
+      return;
+    }
+
+    if (field === 'precioMenor') {
+      if (parsed !== p.precioMenor) {
+        saveProduct({ ...p, precioMenor: parsed, precioVentaRapida: parsed });
+      }
+    } else if (field === 'precioMayor') {
+      if (parsed !== p.precioMayor) {
+        saveProduct({ ...p, precioMayor: parsed, precioFace: parsed });
+      }
+    } else if (field === 'precioFinal') {
+      if (parsed !== p.precioFinal) {
+        saveProduct({ ...p, precioFinal: parsed });
+      }
+    } else if (field === 'precioVendidoReal') {
+      if (parsed !== p.precioVendidoReal) {
+        saveProduct({ ...p, precioVendidoReal: parsed });
+      }
+    }
+  };
 
   useEffect(() => {
     if (openNewProductNonce > 0) {
@@ -817,34 +867,101 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Price Strip */}
-                    <div className="mt-3 grid grid-cols-4 gap-1.5 rounded-xl bg-slate-50 p-2 text-center text-[11px]">
-                      <div>
-                        <span className="block text-[9px] uppercase text-slate-400">Rápida</span>
-                        <span className="font-semibold text-slate-700">
-                          {formatBsCompact(p.precioMenor)}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="block text-[9px] uppercase text-slate-400">Face</span>
-                        <span className="font-semibold text-slate-700">
-                          {formatBsCompact(p.precioMayor)}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="block text-[9px] uppercase text-brand-600">P. Final</span>
-                        <span className="font-extrabold text-brand-800">
-                          {formatBsCompact(p.precioFinal)}
-                        </span>
-                      </div>
-                      <div>
+                    {/* Price Strip — Click directly on Rápida, Face or P. Final to edit inline */}
+                    <div className="mt-3 grid grid-cols-4 gap-1 rounded-xl bg-slate-50 p-2 text-center text-[11px]">
+                      {(
+                        [
+                          {
+                            field: 'precioMenor' as const,
+                            label: 'Rápida',
+                            labelCls: 'text-slate-400',
+                            valueCls: 'font-semibold text-slate-700',
+                            value: p.precioMenor,
+                          },
+                          {
+                            field: 'precioMayor' as const,
+                            label: 'Face',
+                            labelCls: 'text-slate-400',
+                            valueCls: 'font-semibold text-slate-700',
+                            value: p.precioMayor,
+                          },
+                          {
+                            field: 'precioFinal' as const,
+                            label: 'P. Final',
+                            labelCls: 'text-brand-600 font-bold',
+                            valueCls: 'font-extrabold text-brand-800',
+                            value: p.precioFinal,
+                          },
+                        ] as const
+                      ).map((cell) => {
+                        const isEditing =
+                          inlinePriceEdit?.productId === p.id &&
+                          inlinePriceEdit?.field === cell.field;
+                        return (
+                          <div key={cell.field} className="flex flex-col items-center justify-center">
+                            <span className={`block text-[9px] uppercase ${cell.labelCls}`}>
+                              {cell.label}
+                            </span>
+                            {isEditing ? (
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                autoFocus
+                                value={inlinePriceEdit.draft}
+                                onChange={(e) =>
+                                  setInlinePriceEdit((curr) =>
+                                    curr ? { ...curr, draft: e.target.value } : null
+                                  )
+                                }
+                                onBlur={() => commitInlinePrice(p)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    commitInlinePrice(p);
+                                  } else if (e.key === 'Escape') {
+                                    setInlinePriceEdit(null);
+                                  }
+                                }}
+                                onFocus={(e) => e.target.select()}
+                                className="mt-0.5 w-full max-w-[74px] rounded-md border border-brand-400 bg-white px-1 py-0.5 text-center text-xs font-extrabold text-brand-900 focus:outline-none"
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => startInlinePrice(p, cell.field)}
+                                title={`Clic para editar ${cell.label} directamente aquí`}
+                                className={`group mt-0.5 inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 transition hover:bg-brand-100/70 ${cell.valueCls}`}
+                              >
+                                <span className="underline decoration-slate-300 decoration-dashed underline-offset-2 group-hover:decoration-brand-500">
+                                  {formatBsCompact(cell.value)}
+                                </span>
+                                {cell.field === 'precioFinal' && (
+                                  <Edit3 className="h-2.5 w-2.5 text-brand-400 group-hover:text-brand-700" />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                      <div
+                        className="flex flex-col items-center justify-center"
+                        title={
+                          p.precioVendidoReal > 0
+                            ? `Ganancia real = Vendido (${formatBs(p.precioVendidoReal)}) − Costo prorrateado (${formatBs(metrics.costoProrrateado)})`
+                            : `Ganancia estimada = P. Final (${formatBs(metrics.totalFinal)}) − Costo prorrateado de caja (${formatBs(metrics.costoProrrateado)})`
+                        }
+                      >
                         <span className="block text-[9px] uppercase text-slate-400">Ganancia</span>
                         <span
-                          className={`font-extrabold ${
+                          className={`mt-0.5 font-extrabold ${
                             metrics.gananciaNetaItem >= 0 ? 'text-emerald-700' : 'text-rose-600'
                           }`}
                         >
                           {formatBsCompact(metrics.gananciaNetaItem)}
+                        </span>
+                        <span className="text-[9px] font-medium text-slate-400">
+                          Costo {formatBsCompact(metrics.costoProrrateado)}
                         </span>
                       </div>
                     </div>
@@ -994,11 +1111,51 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
                     {/* Minimalist Card Action Bar */}
                     <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5">
-                      <span className="text-[11px] font-semibold text-slate-500">
-                        {p.precioVendidoReal > 0
-                          ? `Vendido: ${formatBsCompact(p.precioVendidoReal)}`
-                          : `Costo: ${formatBs(metrics.costoProrrateado)}`}
-                      </span>
+                      {p.precioVendidoReal > 0 || p.ventaId || p.estado !== 'Disponible' ? (
+                        inlinePriceEdit?.productId === p.id &&
+                        inlinePriceEdit?.field === 'precioVendidoReal' ? (
+                          <div className="inline-flex items-center gap-1 text-[11px]">
+                            <span className="font-bold text-emerald-700">Vendido Bs:</span>
+                            <input
+                              type="number"
+                              min={0}
+                              step="any"
+                              autoFocus
+                              value={inlinePriceEdit.draft}
+                              onChange={(e) =>
+                                setInlinePriceEdit((curr) =>
+                                  curr ? { ...curr, draft: e.target.value } : null
+                                )
+                              }
+                              onBlur={() => commitInlinePrice(p)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  commitInlinePrice(p);
+                                } else if (e.key === 'Escape') {
+                                  setInlinePriceEdit(null);
+                                }
+                              }}
+                              onFocus={(e) => e.target.select()}
+                              className="w-16 rounded-md border border-emerald-400 bg-white px-1.5 py-0.5 text-right font-bold text-emerald-800 focus:outline-none"
+                            />
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => startInlinePrice(p, 'precioVendidoReal')}
+                            title="Clic para editar el monto final al que se vendió"
+                            className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-800 ring-1 ring-emerald-200 transition hover:bg-emerald-100"
+                          >
+                            <span>Vendido: {formatBsCompact(p.precioVendidoReal)}</span>
+                            <Edit3 className="h-2.5 w-2.5 text-emerald-600" />
+                          </button>
+                        )
+                      ) : (
+                        <span className="text-[11px] font-semibold text-slate-500">
+                          Costo: {formatBs(metrics.costoProrrateado)}
+                        </span>
+                      )}
                       <div className="inline-flex items-center divide-x divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
                         <button
                           type="button"
@@ -1293,14 +1450,82 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         {p.cantidad}
                       </td>
 
-                      {/* 7. Precio Menor */}
+                      {/* 7. Precio Menor (Click-to-edit inline) */}
                       <td className="whitespace-nowrap px-2 py-2.5 text-right text-slate-600">
-                        {formatBsCompact(p.precioMenor)}
+                        {inlinePriceEdit?.productId === p.id &&
+                        inlinePriceEdit?.field === 'precioMenor' ? (
+                          <input
+                            type="number"
+                            min={0}
+                            step="any"
+                            autoFocus
+                            value={inlinePriceEdit.draft}
+                            onChange={(e) =>
+                              setInlinePriceEdit((curr) =>
+                                curr ? { ...curr, draft: e.target.value } : null
+                              )
+                            }
+                            onBlur={() => commitInlinePrice(p)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitInlinePrice(p);
+                              } else if (e.key === 'Escape') {
+                                setInlinePriceEdit(null);
+                              }
+                            }}
+                            onFocus={(e) => e.target.select()}
+                            className="w-16 rounded-lg border border-brand-400 bg-white px-1.5 py-0.5 text-right font-bold text-slate-900 focus:outline-none"
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => startInlinePrice(p, 'precioMenor')}
+                            title="Clic para editar Precio Menor / Rápida"
+                            className="rounded px-1.5 py-0.5 underline decoration-slate-300 decoration-dashed underline-offset-2 transition hover:bg-slate-100 hover:text-brand-700"
+                          >
+                            {formatBsCompact(p.precioMenor)}
+                          </button>
+                        )}
                       </td>
 
-                      {/* 8. Precio Mayor */}
+                      {/* 8. Precio Mayor (Click-to-edit inline) */}
                       <td className="whitespace-nowrap px-2 py-2.5 text-right text-slate-600">
-                        {formatBsCompact(p.precioMayor)}
+                        {inlinePriceEdit?.productId === p.id &&
+                        inlinePriceEdit?.field === 'precioMayor' ? (
+                          <input
+                            type="number"
+                            min={0}
+                            step="any"
+                            autoFocus
+                            value={inlinePriceEdit.draft}
+                            onChange={(e) =>
+                              setInlinePriceEdit((curr) =>
+                                curr ? { ...curr, draft: e.target.value } : null
+                              )
+                            }
+                            onBlur={() => commitInlinePrice(p)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitInlinePrice(p);
+                              } else if (e.key === 'Escape') {
+                                setInlinePriceEdit(null);
+                              }
+                            }}
+                            onFocus={(e) => e.target.select()}
+                            className="w-16 rounded-lg border border-brand-400 bg-white px-1.5 py-0.5 text-right font-bold text-slate-900 focus:outline-none"
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => startInlinePrice(p, 'precioMayor')}
+                            title="Clic para editar Precio Mayor / Face"
+                            className="rounded px-1.5 py-0.5 underline decoration-slate-300 decoration-dashed underline-offset-2 transition hover:bg-slate-100 hover:text-brand-700"
+                          >
+                            {formatBsCompact(p.precioMayor)}
+                          </button>
+                        )}
                       </td>
 
                       {/* 9. Precio Final (Inline editable) */}
@@ -1511,22 +1736,60 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         )}
                       </td>
 
-                      {/* 11. Precio Vendido Real (Bs) — enforces Business Rule #2 */}
+                      {/* 11. Precio Vendido Real (Bs) — editable inline even when linked to a sale */}
                       <td className="whitespace-nowrap px-2 py-2.5 text-right">
-                        <input
-                          type="number"
-                          min={0}
-                          step="any"
-                          disabled={Boolean(p.ventaId)}
-                          value={p.precioVendidoReal}
-                          onChange={(e) =>
-                            saveProduct({
-                              ...p,
-                              precioVendidoReal: round2(Number(e.target.value) || 0),
-                            })
-                          }
-                          className="w-20 rounded-lg border border-slate-200 px-2 py-1 text-right font-semibold text-emerald-700 focus:border-emerald-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
-                        />
+                        {p.ventaId ? (
+                          inlinePriceEdit?.productId === p.id &&
+                          inlinePriceEdit?.field === 'precioVendidoReal' ? (
+                            <input
+                              type="number"
+                              min={0}
+                              step="any"
+                              autoFocus
+                              value={inlinePriceEdit.draft}
+                              onChange={(e) =>
+                                setInlinePriceEdit((curr) =>
+                                  curr ? { ...curr, draft: e.target.value } : null
+                                )
+                              }
+                              onBlur={() => commitInlinePrice(p)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  commitInlinePrice(p);
+                                } else if (e.key === 'Escape') {
+                                  setInlinePriceEdit(null);
+                                }
+                              }}
+                              onFocus={(e) => e.target.select()}
+                              className="w-20 rounded-lg border border-emerald-400 bg-white px-2 py-1 text-right font-bold text-emerald-800 focus:outline-none"
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => startInlinePrice(p, 'precioVendidoReal')}
+                              title={`Clic para editar precio vendido en ${p.ventaId}`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2 py-1 font-bold text-emerald-800 hover:bg-emerald-100"
+                            >
+                              <span>{formatBsCompact(p.precioVendidoReal)}</span>
+                              <Edit3 className="h-3 w-3 text-emerald-600" />
+                            </button>
+                          )
+                        ) : (
+                          <input
+                            type="number"
+                            min={0}
+                            step="any"
+                            value={p.precioVendidoReal}
+                            onChange={(e) =>
+                              saveProduct({
+                                ...p,
+                                precioVendidoReal: round2(Number(e.target.value) || 0),
+                              })
+                            }
+                            className="w-20 rounded-lg border border-slate-200 px-2 py-1 text-right font-semibold text-emerald-700 focus:border-emerald-500 focus:outline-none"
+                          />
+                        )}
                       </td>
 
                       {/* 12. Costo Prorrateado (Bs) */}

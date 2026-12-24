@@ -123,6 +123,7 @@ interface InventoryContextValue {
   // Sales & Payments (Ventas_y_Abonos) actions
   createSale: (payload: {
     tipoVenta?: SaleType;
+    loteNombre?: string;
     boxId?: string | null;
     loteDescripcion?: string;
     loteCantidadAprox?: number;
@@ -154,6 +155,7 @@ interface InventoryContextValue {
     saleId: string,
     payload: {
       tipoVenta?: SaleType;
+      loteNombre?: string;
       boxId?: string | null;
       loteDescripcion?: string;
       loteCantidadAprox?: number;
@@ -189,8 +191,36 @@ interface InventoryContextValue {
   toggleSaleDelivered: (saleId: string, entregado: boolean) => void;
   deleteSale: (saleId: string) => void;
   updateSaleTotal: (saleId: string, newTotalBs: number) => void;
+  updateSaleItemPrice: (saleId: string, productId: string, newPriceBs: number) => void;
+  updateSaleLoteName: (saleId: string, loteNombre: string) => void;
+  appendItemsToExistingSale: (
+    targetSaleId: string,
+    payload: {
+      items: Array<{
+        productId: string;
+        boxId: string;
+        codigo: string;
+        nombre: string;
+        cantidad: number;
+        precioLista: number;
+        precioAcordado?: number;
+      }>;
+      addedTotalVenta: number;
+      fechaProximoPago?: string;
+      entregado?: boolean;
+      abonoInicial?: {
+        montoBs: number;
+        metodo: PaymentMethod;
+        nota: string;
+        fecha?: string;
+        cobradoPor?: string;
+      };
+      notas?: string;
+    }
+  ) => Sale | null;
   mergeSalesIntoLote: (payload: {
     saleIds: string[];
+    loteNombre?: string;
     cliente: string;
     telefono: string;
     totalVenta: number;
@@ -1149,6 +1179,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const createSale = useCallback(
     (payload: {
       tipoVenta?: SaleType;
+      loteNombre?: string;
       boxId?: string | null;
       loteDescripcion?: string;
       loteCantidadAprox?: number;
@@ -1258,6 +1289,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       const newSale = recalculateSale({
         id: saleId,
+        loteNombre: payload.loteNombre?.trim() || undefined,
         tipoVenta: isLoteLibre ? 'lote_libre' : 'articulos',
         boxId: isLoteLibre ? payload.boxId ?? null : allocatedItems[0]?.boxId ?? null,
         loteDescripcion: isLoteLibre
@@ -1347,6 +1379,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       saleId: string,
       payload: {
         tipoVenta?: SaleType;
+        loteNombre?: string;
         boxId?: string | null;
         loteDescripcion?: string;
         loteCantidadAprox?: number;
@@ -1389,6 +1422,10 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         const nowIso = new Date().toISOString();
         const updatedSale = recalculateSale({
           ...existingSale,
+          loteNombre:
+            payload.loteNombre !== undefined
+              ? payload.loteNombre.trim() || undefined
+              : existingSale.loteNombre,
           tipoVenta: isLoteLibre ? 'lote_libre' : 'articulos',
           boxId: isLoteLibre ? (payload.boxId ?? existingSale.boxId ?? null) : (allocatedItems[0]?.boxId ?? null),
           loteDescripcion: isLoteLibre
@@ -1871,9 +1908,213 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [pushToast]
   );
 
+  const updateSaleItemPrice = useCallback(
+    (saleId: string, productId: string, newPriceBs: number) => {
+      const cleanPrice = round2(Math.max(0, Number(newPriceBs) || 0));
+      const nowIso = new Date().toISOString();
+      setState((prev) => {
+        const target = prev.sales.find((s) => s.id === saleId);
+        if (!target || !target.items.some((it) => it.productId === productId)) return prev;
+        const nextItems = target.items.map((it) =>
+          it.productId === productId ? { ...it, precioAcordado: cleanPrice } : it
+        );
+        const nextTotal = round2(nextItems.reduce((acc, it) => acc + it.precioAcordado, 0));
+        const updatedSale = recalculateSale({
+          ...target,
+          items: nextItems,
+          totalVenta: nextTotal,
+          updatedAt: nowIso,
+        });
+        if (updatedSale.estadoPago === 'Pagado 100%') {
+          updatedSale.fechaProximoPago = undefined;
+        }
+        const stampedProducts = prev.products.map((p) =>
+          p.id === productId ? { ...p, precioVendidoReal: cleanPrice, updatedAt: nowIso } : p
+        );
+        const nextSales = prev.sales.map((s) => (s.id === saleId ? updatedSale : s));
+        const synced = syncProductsAndSales(stampedProducts, nextSales);
+        pushToast({
+          type: 'success',
+          title: `Precio vendido actualizado: ${formatBsCompact(cleanPrice)}`,
+          detail: `${saleId} • Total venta: ${formatBsCompact(updatedSale.totalVenta)} • Saldo: ${formatBsCompact(updatedSale.saldoPendiente)}`,
+        });
+        return {
+          ...prev,
+          updatedAt: nowIso,
+          products: synced.products,
+          sales: synced.sales,
+        };
+      });
+    },
+    [pushToast]
+  );
+
+  const updateSaleLoteName = useCallback(
+    (saleId: string, loteNombre: string) => {
+      const clean = loteNombre.trim();
+      const nowIso = new Date().toISOString();
+      setState((prev) => ({
+        ...prev,
+        updatedAt: nowIso,
+        sales: prev.sales.map((s) =>
+          s.id === saleId
+            ? { ...s, loteNombre: clean || undefined, updatedAt: nowIso }
+            : s
+        ),
+      }));
+      pushToast({
+        type: 'info',
+        title: clean ? `${saleId} asignado a ${clean}` : `Etiqueta de lote quitada en ${saleId}`,
+      });
+    },
+    [pushToast]
+  );
+
+  const appendItemsToExistingSale = useCallback(
+    (
+      targetSaleId: string,
+      payload: {
+        items: Array<{
+          productId: string;
+          boxId: string;
+          codigo: string;
+          nombre: string;
+          cantidad: number;
+          precioLista: number;
+          precioAcordado?: number;
+        }>;
+        addedTotalVenta: number;
+        fechaProximoPago?: string;
+        entregado?: boolean;
+        abonoInicial?: {
+          montoBs: number;
+          metodo: PaymentMethod;
+          nota: string;
+          fecha?: string;
+          cobradoPor?: string;
+        };
+        notas?: string;
+      }
+    ): Sale | null => {
+      const existingSale = stateRef.current.sales.find((s) => s.id === targetSaleId);
+      if (!existingSale || payload.items.length === 0) return null;
+
+      const nowIso = new Date().toISOString();
+      const todayIso = nowIso.slice(0, 10);
+      const collector = payload.abonoInicial?.cobradoPor?.trim() || getDefaultCollectorName();
+
+      let splitProductsToAdd: Product[] = [];
+      const qtyReductions = new Map<string, number>();
+
+      const resolvedInputItems = payload.items.map((it) => {
+        const orig = stateRef.current.products.find((p) => p.id === it.productId);
+        if (orig && orig.cantidad > 1 && it.cantidad > 0 && it.cantidad < orig.cantidad) {
+          const splitId = createId('prod');
+          const splitCode = `${orig.codigo}-U${it.cantidad}`;
+          qtyReductions.set(orig.id, orig.cantidad - it.cantidad);
+          splitProductsToAdd.push({
+            ...orig,
+            id: splitId,
+            codigo: splitCode,
+            cantidad: it.cantidad,
+            ventaId: targetSaleId,
+            updatedAt: nowIso,
+          });
+          return {
+            ...it,
+            productId: splitId,
+            codigo: splitCode,
+          };
+        }
+        return it;
+      });
+
+      const hasCustom = resolvedInputItems.every((i) => typeof i.precioAcordado === 'number');
+      const allocatedAdded: SaleItem[] = hasCustom
+        ? resolvedInputItems.map((i) => ({
+            ...i,
+            precioAcordado: round2(i.precioAcordado ?? i.precioLista),
+          }))
+        : allocateComboPrices(resolvedInputItems, payload.addedTotalVenta);
+
+      const existingIds = new Set(existingSale.items.map((i) => i.productId));
+      const newUniqueItems = allocatedAdded.filter((i) => !existingIds.has(i.productId));
+      const mergedItems = [...existingSale.items, ...newUniqueItems];
+      const nextTotalVenta = round2(existingSale.totalVenta + Math.max(0, payload.addedTotalVenta));
+
+      const nextAbonos = [...existingSale.abonos];
+      if (payload.abonoInicial && payload.abonoInicial.montoBs > 0) {
+        nextAbonos.push({
+          id: createId('abn'),
+          fecha: payload.abonoInicial.fecha || todayIso,
+          montoBs: round2(payload.abonoInicial.montoBs),
+          metodo: payload.abonoInicial.metodo,
+          nota: payload.abonoInicial.nota || `Abono (+${newUniqueItems.length} ítem)`,
+          cobradoPor: collector,
+        });
+      }
+
+      const combinedNotes = [existingSale.notas, payload.notas?.trim()].filter(Boolean).join(' • ');
+      const updatedSale = recalculateSale({
+        ...existingSale,
+        tipoVenta: 'articulos',
+        items: mergedItems,
+        totalVenta: nextTotalVenta,
+        abonos: nextAbonos,
+        entregado: payload.entregado ?? existingSale.entregado,
+        fechaProximoPago: payload.fechaProximoPago?.trim() || existingSale.fechaProximoPago,
+        notas: combinedNotes,
+        updatedAt: nowIso,
+      });
+      if (updatedSale.estadoPago === 'Pagado 100%') {
+        updatedSale.fechaProximoPago = undefined;
+      }
+
+      setState((prev) => {
+        const updatedBaseProducts = prev.products.map((p) => {
+          if (qtyReductions.has(p.id)) {
+            return {
+              ...p,
+              cantidad: qtyReductions.get(p.id)!,
+              estado: 'Disponible' as const,
+              ventaId: null,
+              updatedAt: nowIso,
+            };
+          }
+          if (newUniqueItems.some((ai) => ai.productId === p.id)) {
+            return { ...p, ventaId: targetSaleId, updatedAt: nowIso };
+          }
+          return p;
+        });
+
+        const nextSales = prev.sales.map((s) => (s.id === targetSaleId ? updatedSale : s));
+        const synced = syncProductsAndSales(
+          [...splitProductsToAdd, ...updatedBaseProducts],
+          nextSales
+        );
+        return {
+          ...prev,
+          updatedAt: nowIso,
+          products: synced.products,
+          sales: synced.sales,
+        };
+      });
+
+      pushToast({
+        type: 'success',
+        title: `📦 +${newUniqueItems.length} ítem(s) sumado(s) a ${updatedSale.loteNombre || targetSaleId}`,
+        detail: `Nuevo Precio Final: ${formatBsCompact(updatedSale.totalVenta)} • Saldo: ${formatBsCompact(updatedSale.saldoPendiente)}`,
+      });
+
+      return updatedSale;
+    },
+    [getDefaultCollectorName, pushToast]
+  );
+
   const mergeSalesIntoLote = useCallback(
     (payload: {
       saleIds: string[];
+      loteNombre?: string;
       cliente: string;
       telefono: string;
       totalVenta: number;
@@ -1983,8 +2224,20 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         `Agrupado desde ${sourceIdsLabel}`,
       ].filter(Boolean);
 
+      const targetClientLower = (payload.cliente.trim() || selectedSales[0].cliente || '').toLowerCase();
+      const remainingClientLots = stateRef.current.sales
+        .filter((s) => !uniqueIds.includes(s.id) && s.cliente.trim().toLowerCase() === targetClientLower)
+        .map((s) => s.loteNombre || '');
+      let maxLoteNum = 0;
+      for (const ln of remainingClientLots) {
+        const m = ln.match(/lote\s*(\d+)/i);
+        if (m) maxLoteNum = Math.max(maxLoteNum, parseInt(m[1], 10));
+      }
+      const resolvedLoteName = payload.loteNombre?.trim() || `Lote ${maxLoteNum + 1}`;
+
       const mergedSale = recalculateSale({
         id: mergedSaleId,
+        loteNombre: resolvedLoteName,
         tipoVenta: isLoteLibre ? 'lote_libre' : 'articulos',
         boxId: isLoteLibre
           ? selectedSales.find((s) => s.boxId)?.boxId ?? null
@@ -2929,6 +3182,9 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       toggleSaleDelivered,
       deleteSale,
       updateSaleTotal,
+      updateSaleItemPrice,
+      updateSaleLoteName,
+      appendItemsToExistingSale,
       mergeSalesIntoLote,
       updateSaleBuyer,
       unlinkProductFromSale,
@@ -2992,6 +3248,9 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       toggleSaleDelivered,
       deleteSale,
       updateSaleTotal,
+      updateSaleItemPrice,
+      updateSaleLoteName,
+      appendItemsToExistingSale,
       mergeSalesIntoLote,
       updateSaleBuyer,
       unlinkProductFromSale,

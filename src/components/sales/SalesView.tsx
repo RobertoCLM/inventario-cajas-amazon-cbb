@@ -94,6 +94,8 @@ export const SalesView: React.FC<SalesViewProps> = ({
     deletePaymentFromSale,
     deleteSale,
     updateSaleTotal,
+    updateSaleItemPrice,
+    updateSaleLoteName,
     mergeSalesIntoLote,
     saveClient,
     deleteClient,
@@ -102,15 +104,37 @@ export const SalesView: React.FC<SalesViewProps> = ({
   const [selectedSaleIds, setSelectedSaleIds] = useState<string[]>([]);
   const [editingTotalSaleId, setEditingTotalSaleId] = useState<string | null>(null);
   const [draftTotalBs, setDraftTotalBs] = useState<number>(0);
+  const [editingItemPrice, setEditingItemPrice] = useState<{
+    saleId: string;
+    productId: string;
+    draft: string;
+  } | null>(null);
+  const [loteFilter, setLoteFilter] = useState<string>('ALL');
 
   // Merge multiple sales into 1 Lote / Combo modal state
   const [mergeModalOpen, setMergeModalOpen] = useState(false);
+  const [mergeLoteNombre, setMergeLoteNombre] = useState('Lote 1');
   const [mergeCliente, setMergeCliente] = useState('');
   const [mergeTelefono, setMergeTelefono] = useState('');
   const [mergeTotalBs, setMergeTotalBs] = useState(0);
   const [mergeNextDue, setMergeNextDue] = useState('');
   const [mergeEntregado, setMergeEntregado] = useState(true);
   const [mergeNotas, setMergeNotas] = useState('');
+
+  const commitItemPriceEdit = (saleId: string, productId: string, currentPrice: number) => {
+    if (
+      !editingItemPrice ||
+      editingItemPrice.saleId !== saleId ||
+      editingItemPrice.productId !== productId
+    ) {
+      return;
+    }
+    const parsed = round2(Math.max(0, Number(editingItemPrice.draft.replace(',', '.')) || 0));
+    setEditingItemPrice(null);
+    if (parsed !== currentPrice) {
+      updateSaleItemPrice(saleId, productId, parsed);
+    }
+  };
 
   const toggleSelectSale = (saleId: string) => {
     setSelectedSaleIds((prev) =>
@@ -122,7 +146,22 @@ export const SalesView: React.FC<SalesViewProps> = ({
     const targets = state.sales.filter((s) => ids.includes(s.id));
     if (targets.length < 2) return;
     setSelectedSaleIds(targets.map((s) => s.id));
-    setMergeCliente(targets[0].cliente || '');
+    const targetClient = targets[0].cliente || '';
+    const remainingLots = state.sales
+      .filter(
+        (s) =>
+          !ids.includes(s.id) &&
+          s.cliente.trim().toLowerCase() === targetClient.trim().toLowerCase()
+      )
+      .map((s) => s.loteNombre || '');
+    let maxNum = 0;
+    for (const ln of remainingLots) {
+      const m = ln.match(/lote\s*(\d+)/i);
+      if (m) maxNum = Math.max(maxNum, parseInt(m[1], 10));
+    }
+    const existingLabel = targets.find((s) => s.loteNombre)?.loteNombre;
+    setMergeLoteNombre(existingLabel || `Lote ${maxNum + 1}`);
+    setMergeCliente(targetClient);
     setMergeTelefono(targets.find((s) => s.telefono)?.telefono || '');
     setMergeTotalBs(round2(targets.reduce((acc, s) => acc + s.totalVenta, 0)));
     setMergeNextDue(targets.find((s) => s.fechaProximoPago)?.fechaProximoPago || '');
@@ -236,6 +275,44 @@ export const SalesView: React.FC<SalesViewProps> = ({
 
   const boxMap = useMemo(() => new Map(state.boxes.map((b) => [b.id, b])), [state.boxes]);
 
+  // Distinct clients & Lotes (Lote 1, Lote 2...) available for quick filtering in Ventas
+  const saleClientsList = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of state.sales) {
+      const name = s.cliente.trim();
+      if (name && !map.has(name.toLowerCase())) {
+        map.set(name.toLowerCase(), name);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+  }, [state.sales]);
+
+  const availableLotesForFilter = useMemo(() => {
+    const counts = new Map<string, number>();
+    let sinLoteCount = 0;
+    for (const s of state.sales) {
+      if (clientFilter && s.cliente.trim().toLowerCase() !== clientFilter.toLowerCase()) {
+        continue;
+      }
+      const ln = s.loteNombre?.trim();
+      if (ln) {
+        counts.set(ln, (counts.get(ln) ?? 0) + 1);
+      } else {
+        sinLoteCount += 1;
+      }
+    }
+    const sorted = Array.from(counts.entries()).sort((a, b) =>
+      a[0].localeCompare(b[0], 'es', { numeric: true })
+    );
+    return { lots: sorted, sinLoteCount };
+  }, [clientFilter, state.sales]);
+
+  useEffect(() => {
+    if (loteFilter === 'ALL' || loteFilter === 'SIN_LOTE') return;
+    const stillExists = availableLotesForFilter.lots.some(([name]) => name === loteFilter);
+    if (!stillExists) setLoteFilter('ALL');
+  }, [availableLotesForFilter, loteFilter]);
+
   const filteredSales = useMemo(() => {
     return state.sales.filter((s) => {
       if (selectedBoxId !== 'ALL') {
@@ -247,9 +324,17 @@ export const SalesView: React.FC<SalesViewProps> = ({
       if (clientFilter && s.cliente.trim().toLowerCase() !== clientFilter.toLowerCase()) {
         return false;
       }
+      if (loteFilter === 'SIN_LOTE' && s.loteNombre?.trim()) return false;
+      if (
+        loteFilter !== 'ALL' &&
+        loteFilter !== 'SIN_LOTE' &&
+        (s.loteNombre?.trim() || '') !== loteFilter
+      ) {
+        return false;
+      }
       return true;
     });
-  }, [clientFilter, paymentFilter, selectedBoxId, state.sales]);
+  }, [clientFilter, loteFilter, paymentFilter, selectedBoxId, state.sales]);
 
   const metrics = useMemo(() => {
     const totalVendido = round2(filteredSales.reduce((acc, s) => acc + s.totalVenta, 0));
@@ -670,23 +755,88 @@ export const SalesView: React.FC<SalesViewProps> = ({
                       </div>
 
                       <div className="mt-2.5 space-y-1">
-                        {c.sales.slice(0, 4).map((s) => (
-                          <div
-                            key={s.id}
-                            className="flex items-center justify-between rounded-lg bg-slate-50/80 px-2.5 py-1.5 text-[11px]"
-                          >
-                            <span className="font-mono font-bold text-slate-700">
-                              {s.id} ({s.fecha})
-                            </span>
-                            <span className="font-semibold text-slate-600">
-                              {s.saldoPendiente > 0 ? (
-                                <span className="text-amber-700">Debe {formatBsCompact(s.saldoPendiente)}</span>
-                              ) : (
-                                <span className="text-emerald-700">Pagado</span>
-                              )}
-                            </span>
-                          </div>
-                        ))}
+                        {c.sales.slice(0, 5).map((s) => {
+                          const isEditingThisClientSale = editingTotalSaleId === s.id;
+                          return (
+                            <div
+                              key={s.id}
+                              className="flex items-center justify-between gap-1.5 rounded-lg bg-slate-50/80 px-2.5 py-1.5 text-[11px]"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setClientFilter(c.nombre);
+                                  setLoteFilter(s.loteNombre?.trim() || 'ALL');
+                                  setPaymentFilter('ALL');
+                                  setExpandedSaleId(s.id);
+                                  setSubTab('operaciones');
+                                }}
+                                title="Ver esta venta / lote en Operaciones"
+                                className="flex min-w-0 items-center gap-1.5 text-left hover:text-brand-700"
+                              >
+                                {s.loteNombre && (
+                                  <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-900">
+                                    {s.loteNombre}
+                                  </span>
+                                )}
+                                <span className="truncate font-mono font-bold text-slate-700">
+                                  {s.id}
+                                </span>
+                                <span className="hidden text-[10px] text-slate-400 sm:inline">
+                                  ({s.fecha})
+                                </span>
+                              </button>
+                              <div className="flex shrink-0 items-center gap-2">
+                                {isEditingThisClientSale ? (
+                                  <input
+                                    type="number"
+                                    min={0.01}
+                                    step="any"
+                                    autoFocus
+                                    value={draftTotalBs}
+                                    onChange={(e) => setDraftTotalBs(Number(e.target.value))}
+                                    onBlur={() => {
+                                      if (draftTotalBs > 0 && draftTotalBs !== s.totalVenta) {
+                                        updateSaleTotal(s.id, draftTotalBs);
+                                      }
+                                      setEditingTotalSaleId(null);
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        if (draftTotalBs > 0) updateSaleTotal(s.id, draftTotalBs);
+                                        setEditingTotalSaleId(null);
+                                      } else if (e.key === 'Escape') {
+                                        setEditingTotalSaleId(null);
+                                      }
+                                    }}
+                                    className="w-16 rounded border border-brand-400 bg-white px-1 py-0.5 text-right text-[11px] font-bold text-brand-900"
+                                  />
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingTotalSaleId(s.id);
+                                      setDraftTotalBs(s.totalVenta);
+                                    }}
+                                    title="Clic para editar Precio Final vendido"
+                                    className="font-extrabold text-slate-900 underline decoration-slate-300 decoration-dashed underline-offset-2 hover:text-brand-700"
+                                  >
+                                    {formatBsCompact(s.totalVenta)}
+                                  </button>
+                                )}
+                                <span className="font-semibold text-slate-600">
+                                  {s.saldoPendiente > 0 ? (
+                                    <span className="text-amber-700">
+                                      Debe {formatBsCompact(s.saldoPendiente)}
+                                    </span>
+                                  ) : (
+                                    <span className="text-emerald-700">Pagado</span>
+                                  )}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -890,36 +1040,115 @@ export const SalesView: React.FC<SalesViewProps> = ({
         </div>
       ) : (
       <>
-      {/* Minimalist Segmented Filter Bar + Active Client Filter Pill */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="inline-flex max-w-full items-center overflow-x-auto rounded-xl border border-slate-200/90 bg-slate-100/80 p-1">
-          {(['ALL', 'Pago Parcial', 'Sin Abonos', 'Pagado 100%'] as const).map((st) => (
-            <button
-              key={st}
-              onClick={() => setPaymentFilter(st)}
-              className={`whitespace-nowrap rounded-lg px-2 py-1.5 text-[11px] font-semibold transition sm:px-3 sm:text-xs ${
-                paymentFilter === st
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              {st === 'ALL' ? 'Todas' : st}
-            </button>
-          ))}
-        </div>
+      {/* Minimalist Segmented Filter Bar + Client & Lote (Lote 1 / Lote 2) Selectors */}
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex max-w-full items-center overflow-x-auto rounded-xl border border-slate-200/90 bg-slate-100/80 p-1">
+            {(['ALL', 'Pago Parcial', 'Sin Abonos', 'Pagado 100%'] as const).map((st) => (
+              <button
+                key={st}
+                onClick={() => setPaymentFilter(st)}
+                className={`whitespace-nowrap rounded-lg px-2 py-1.5 text-[11px] font-semibold transition sm:px-3 sm:text-xs ${
+                  paymentFilter === st
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                {st === 'ALL' ? 'Todas' : st}
+              </button>
+            ))}
+          </div>
 
-        {clientFilter && (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-3 py-1 text-xs font-bold text-brand-800 ring-1 ring-brand-200">
-            Cliente: {clientFilter}
+          {/* Client filter dropdown */}
+          {saleClientsList.length > 0 && (
+            <select
+              aria-label="Filtrar ventas por cliente"
+              value={clientFilter ?? 'ALL'}
+              onChange={(e) => {
+                setClientFilter(e.target.value === 'ALL' ? null : e.target.value);
+                setLoteFilter('ALL');
+              }}
+              className="h-9 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-800 shadow-sm"
+            >
+              <option value="ALL">Todos los clientes ({saleClientsList.length})</option>
+              {saleClientsList.map((name) => (
+                <option key={name} value={name}>
+                  Cliente: {name}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {/* Lote 1 / Lote 2 selector */}
+          <select
+            aria-label="Seleccionar Lote del cliente"
+            value={loteFilter}
+            onChange={(e) => setLoteFilter(e.target.value)}
+            className="h-9 rounded-xl border border-amber-300 bg-amber-50/70 px-2.5 text-xs font-bold text-amber-950 shadow-sm"
+          >
+            <option value="ALL">
+              Todos los Lotes ({availableLotesForFilter.lots.length > 0 ? `${availableLotesForFilter.lots.length} agrup.` : 'sin filtro'})
+            </option>
+            {availableLotesForFilter.lots.map(([lotName, count]) => (
+              <option key={lotName} value={lotName}>
+                📦 {lotName} ({count})
+              </option>
+            ))}
+            {availableLotesForFilter.sinLoteCount > 0 && (
+              <option value="SIN_LOTE">
+                Ventas sueltas / sin lote ({availableLotesForFilter.sinLoteCount})
+              </option>
+            )}
+          </select>
+
+          {clientFilter && (
             <button
               type="button"
-              onClick={() => setClientFilter(null)}
-              className="rounded-full p-0.5 hover:bg-brand-200/60"
+              onClick={() => {
+                setClientFilter(null);
+                setLoteFilter('ALL');
+              }}
+              className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2.5 py-1 text-[11px] font-bold text-brand-800 ring-1 ring-brand-200 hover:bg-brand-100"
               title="Quitar filtro de cliente"
             >
-              <X className="h-3 w-3" />
+              <X className="h-3 w-3" /> Limpiar cliente
             </button>
-          </span>
+          )}
+        </div>
+
+        {/* Quick 1-tap Lote pills (Lote 1, Lote 2...) whenever lots exist */}
+        {availableLotesForFilter.lots.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-slate-500">
+              {clientFilter ? `Lotes de ${clientFilter}:` : 'Agrupaciones / Lotes:'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setLoteFilter('ALL')}
+              className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                loteFilter === 'ALL'
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              Todos
+            </button>
+            {availableLotesForFilter.lots.map(([lotName, count]) => (
+              <button
+                key={lotName}
+                type="button"
+                onClick={() => setLoteFilter(loteFilter === lotName ? 'ALL' : lotName)}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                  loteFilter === lotName
+                    ? 'bg-amber-500 text-slate-950 shadow-sm'
+                    : 'bg-amber-50 text-amber-900 ring-1 ring-amber-200 hover:bg-amber-100'
+                }`}
+              >
+                <Boxes className="h-3 w-3" />
+                {lotName} ({count})
+              </button>
+            ))}
+          </div>
         )}
       </div>
 
@@ -1027,6 +1256,27 @@ export const SalesView: React.FC<SalesViewProps> = ({
                             <span className="font-mono text-xs font-bold text-slate-900">
                               {sale.id}
                             </span>
+                            <select
+                              aria-label={`Lote para ${sale.id}`}
+                              value={sale.loteNombre || ''}
+                              onChange={(e) => updateSaleLoteName(sale.id, e.target.value)}
+                              className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ${
+                                sale.loteNombre
+                                  ? 'bg-amber-100 text-amber-900 ring-1 ring-amber-300'
+                                  : 'bg-slate-100 text-slate-500'
+                              }`}
+                            >
+                              <option value="">Sin lote</option>
+                              <option value="Lote 1">Lote 1</option>
+                              <option value="Lote 2">Lote 2</option>
+                              <option value="Lote 3">Lote 3</option>
+                              <option value="Lote 4">Lote 4</option>
+                              <option value="Lote 5">Lote 5</option>
+                              {sale.loteNombre &&
+                                !['Lote 1', 'Lote 2', 'Lote 3', 'Lote 4', 'Lote 5'].includes(
+                                  sale.loteNombre
+                                ) && <option value={sale.loteNombre}>{sale.loteNombre}</option>}
+                            </select>
                             <span className="text-[11px] text-slate-400">• {sale.fecha}</span>
                           </div>
                           <p className="mt-0.5 truncate text-sm font-extrabold text-slate-900">
@@ -1249,9 +1499,83 @@ export const SalesView: React.FC<SalesViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Mobile Expanded Payments with interactive QR IA button */}
+                    {/* Mobile Expanded Payments + Editable Sold Price per Item */}
                     {isExpanded && (
-                      <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/80 p-3">
+                      <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3">
+                        {!isLoteLibre && sale.items.length > 0 && (
+                          <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+                            <p className="mb-1.5 text-[10px] font-bold uppercase text-slate-500">
+                              Ítems vendidos (toca el monto para editar)
+                            </p>
+                            <div className="divide-y divide-slate-100">
+                              {sale.items.map((it) => {
+                                const isEditingThisItem =
+                                  editingItemPrice?.saleId === sale.id &&
+                                  editingItemPrice?.productId === it.productId;
+                                return (
+                                  <div
+                                    key={it.productId}
+                                    className="flex items-center justify-between gap-2 py-1.5 text-xs"
+                                  >
+                                    <div className="min-w-0">
+                                      <span className="font-mono text-[11px] font-bold text-slate-800">
+                                        {it.codigo}
+                                      </span>{' '}
+                                      <span className="truncate text-[11px] text-slate-600">
+                                        {it.nombre}
+                                      </span>
+                                    </div>
+                                    {isEditingThisItem ? (
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        step="any"
+                                        autoFocus
+                                        value={editingItemPrice.draft}
+                                        onChange={(e) =>
+                                          setEditingItemPrice((curr) =>
+                                            curr ? { ...curr, draft: e.target.value } : null
+                                          )
+                                        }
+                                        onBlur={() =>
+                                          commitItemPriceEdit(sale.id, it.productId, it.precioAcordado)
+                                        }
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            commitItemPriceEdit(
+                                              sale.id,
+                                              it.productId,
+                                              it.precioAcordado
+                                            );
+                                          } else if (e.key === 'Escape') {
+                                            setEditingItemPrice(null);
+                                          }
+                                        }}
+                                        onFocus={(e) => e.target.select()}
+                                        className="w-16 rounded border border-brand-400 bg-white px-1.5 py-0.5 text-right text-xs font-extrabold text-brand-900"
+                                      />
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEditingItemPrice({
+                                            saleId: sale.id,
+                                            productId: it.productId,
+                                            draft: String(it.precioAcordado),
+                                          })
+                                        }
+                                        className="shrink-0 font-extrabold text-slate-900 underline decoration-slate-300 decoration-dashed underline-offset-2 hover:text-brand-700"
+                                      >
+                                        {formatBsCompact(it.precioAcordado)}
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
                         <div className="flex items-center justify-between">
                           <span className="text-[11px] font-bold uppercase text-slate-600">
                             Pagos ({abonosWithBalance.length})
@@ -1415,8 +1739,32 @@ export const SalesView: React.FC<SalesViewProps> = ({
                           />
                         </td>
                         <td className="whitespace-nowrap px-2.5 py-2.5">
-                          <span className="font-mono font-bold text-slate-900">{sale.id}</span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono font-bold text-slate-900">{sale.id}</span>
+                          </div>
                           <p className="text-[10px] text-slate-500">{sale.fecha}</p>
+                          <select
+                            aria-label={`Asignar Lote para ${sale.id}`}
+                            value={sale.loteNombre || ''}
+                            onChange={(e) => updateSaleLoteName(sale.id, e.target.value)}
+                            title="Asignar o cambiar a Lote 1, Lote 2..."
+                            className={`mt-1 rounded-md px-1.5 py-0.5 text-[10px] font-extrabold transition ${
+                              sale.loteNombre
+                                ? 'bg-amber-100 text-amber-900 ring-1 ring-amber-300'
+                                : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                            }`}
+                          >
+                            <option value="">+ Lote...</option>
+                            <option value="Lote 1">Lote 1</option>
+                            <option value="Lote 2">Lote 2</option>
+                            <option value="Lote 3">Lote 3</option>
+                            <option value="Lote 4">Lote 4</option>
+                            <option value="Lote 5">Lote 5</option>
+                            {sale.loteNombre &&
+                              !['Lote 1', 'Lote 2', 'Lote 3', 'Lote 4', 'Lote 5'].includes(
+                                sale.loteNombre
+                              ) && <option value={sale.loteNombre}>{sale.loteNombre}</option>}
+                          </select>
                         </td>
 
                         <td className="max-w-[140px] px-2.5 py-2.5">
@@ -1937,9 +2285,16 @@ export const SalesView: React.FC<SalesViewProps> = ({
 
                               {/* Right detail card */}
                               <div className="rounded-xl border border-slate-200 bg-white p-3.5 lg:col-span-5">
-                                <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-600">
-                                  {isLoteLibre ? 'Resumen del Lote Cliente' : 'Prorrateo por Ítem'}
-                                </h4>
+                                <div className="mb-2 flex items-center justify-between gap-2">
+                                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                                    {isLoteLibre
+                                      ? 'Resumen del Lote Cliente'
+                                      : 'Monto Vendido por Ítem (clic para editar)'}
+                                  </h4>
+                                  <span className="text-[11px] font-extrabold text-brand-700">
+                                    Final: {formatBs(sale.totalVenta)}
+                                  </span>
+                                </div>
                                 {isLoteLibre ? (
                                   <div className="space-y-1.5 text-xs text-slate-700">
                                     <p>
@@ -1969,24 +2324,82 @@ export const SalesView: React.FC<SalesViewProps> = ({
                                   </div>
                                 ) : (
                                   <ul className="divide-y divide-slate-100">
-                                    {sale.items.map((it) => (
-                                      <li
-                                        key={it.productId}
-                                        className="flex items-center justify-between py-2 text-xs"
-                                      >
-                                        <div className="min-w-0 pr-3">
-                                          <span className="font-mono font-bold text-slate-800">
-                                            {it.codigo}
-                                          </span>{' '}
-                                          <span className="text-slate-700">{it.nombre}</span>
-                                        </div>
-                                        <div className="shrink-0 text-right">
-                                          <span className="font-bold text-slate-900">
-                                            {formatBsCompact(it.precioAcordado)}
-                                          </span>
-                                        </div>
-                                      </li>
-                                    ))}
+                                    {sale.items.map((it) => {
+                                      const isEditingThisItem =
+                                        editingItemPrice?.saleId === sale.id &&
+                                        editingItemPrice?.productId === it.productId;
+                                      return (
+                                        <li
+                                          key={it.productId}
+                                          className="flex items-center justify-between py-2 text-xs"
+                                        >
+                                          <div className="min-w-0 pr-3">
+                                            <span className="font-mono font-bold text-slate-800">
+                                              {it.codigo}
+                                            </span>{' '}
+                                            <span className="text-slate-700">{it.nombre}</span>
+                                            {Math.abs(it.precioLista - it.precioAcordado) > 0.01 && (
+                                              <span className="ml-1.5 text-[10px] text-slate-400 line-through">
+                                                Lista {formatBsCompact(it.precioLista)}
+                                              </span>
+                                            )}
+                                          </div>
+                                          <div className="shrink-0 text-right">
+                                            {isEditingThisItem ? (
+                                              <input
+                                                type="number"
+                                                min={0}
+                                                step="any"
+                                                autoFocus
+                                                value={editingItemPrice.draft}
+                                                onChange={(e) =>
+                                                  setEditingItemPrice((curr) =>
+                                                    curr ? { ...curr, draft: e.target.value } : null
+                                                  )
+                                                }
+                                                onBlur={() =>
+                                                  commitItemPriceEdit(
+                                                    sale.id,
+                                                    it.productId,
+                                                    it.precioAcordado
+                                                  )
+                                                }
+                                                onKeyDown={(e) => {
+                                                  if (e.key === 'Enter') {
+                                                    e.preventDefault();
+                                                    commitItemPriceEdit(
+                                                      sale.id,
+                                                      it.productId,
+                                                      it.precioAcordado
+                                                    );
+                                                  } else if (e.key === 'Escape') {
+                                                    setEditingItemPrice(null);
+                                                  }
+                                                }}
+                                                onFocus={(e) => e.target.select()}
+                                                className="w-20 rounded-md border border-brand-400 bg-white px-1.5 py-0.5 text-right text-xs font-extrabold text-brand-900"
+                                              />
+                                            ) : (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setEditingItemPrice({
+                                                    saleId: sale.id,
+                                                    productId: it.productId,
+                                                    draft: String(it.precioAcordado),
+                                                  })
+                                                }
+                                                title="Clic para editar el monto final vendido de este producto"
+                                                className="group inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-bold text-slate-900 underline decoration-slate-300 decoration-dashed underline-offset-2 transition hover:bg-brand-50 hover:text-brand-700"
+                                              >
+                                                <span>{formatBsCompact(it.precioAcordado)}</span>
+                                                <Edit3 className="h-2.5 w-2.5 text-slate-400 group-hover:text-brand-600" />
+                                              </button>
+                                            )}
+                                          </div>
+                                        </li>
+                                      );
+                                    })}
                                   </ul>
                                 )}
                                 {sale.notas && (
@@ -2044,6 +2457,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                 if (mergeTotalBs <= 0) return;
                 const created = mergeSalesIntoLote({
                   saleIds: selectedSalesForMerge.map((s) => s.id),
+                  loteNombre: mergeLoteNombre.trim() || 'Lote 1',
                   cliente: mergeCliente,
                   telefono: mergeTelefono,
                   totalVenta: mergeTotalBs,
@@ -2081,6 +2495,37 @@ export const SalesView: React.FC<SalesViewProps> = ({
                     {selectedMergeTotals.abonosCount} ({formatBs(selectedMergeTotals.sumPaid)})
                   </strong>
                 </p>
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="text-xs font-semibold text-amber-900">
+                    Nombre / Número de Lote del Cliente
+                  </label>
+                  <div className="flex gap-1">
+                    {['Lote 1', 'Lote 2', 'Lote 3', 'Lote 4'].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setMergeLoteNombre(preset)}
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold transition ${
+                          mergeLoteNombre === preset
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'bg-slate-100 text-slate-600 hover:bg-amber-100'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  value={mergeLoteNombre}
+                  onChange={(e) => setMergeLoteNombre(e.target.value)}
+                  placeholder="Ej. Lote 1, Lote 2..."
+                  className="w-full rounded-xl border border-amber-300 bg-amber-50/40 px-3 py-2 text-xs font-extrabold text-amber-950"
+                />
               </div>
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">

@@ -20,6 +20,7 @@ export const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose }) =
   const [loteCantidadAprox, setLoteCantidadAprox] = useState<number>(1);
   const [cliente, setCliente] = useState('');
   const [telefono, setTelefono] = useState('');
+  const [loteNombre, setLoteNombre] = useState('');
   const [fecha, setFecha] = useState('');
   const [fechaProximoPago, setFechaProximoPago] = useState('');
   const [totalVenta, setTotalVenta] = useState<number>(0);
@@ -48,6 +49,7 @@ export const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose }) =
     setLoteCantidadAprox(sale.loteCantidadAprox ?? 1);
     setCliente(sale.cliente);
     setTelefono(sale.telefono);
+    setLoteNombre(sale.loteNombre ?? '');
     setFecha(sale.fecha);
     setFechaProximoPago(sale.fechaProximoPago ?? '');
     setTotalVenta(sale.totalVenta);
@@ -137,6 +139,7 @@ export const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose }) =
 
     updateSale(sale.id, {
       tipoVenta: isLoteLibre ? 'lote_libre' : 'articulos',
+      loteNombre: loteNombre.trim(),
       boxId: isLoteLibre ? loteBoxId || null : selectedProducts[0]?.boxId ?? null,
       loteDescripcion: isLoteLibre ? loteDescripcion.trim() : undefined,
       loteCantidadAprox: isLoteLibre ? loteCantidadAprox : undefined,
@@ -364,6 +367,36 @@ export const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose }) =
                     onChange={(e) => setTelefono(e.target.value)}
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none"
                   />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200/80 bg-amber-50/40 px-3 py-2">
+                <div className="flex items-center gap-2">
+                  <Boxes className="h-4 w-4 text-amber-700" />
+                  <span className="text-xs font-bold text-amber-950">Lote del Cliente:</span>
+                  <input
+                    type="text"
+                    value={loteNombre}
+                    onChange={(e) => setLoteNombre(e.target.value)}
+                    placeholder="Ej. Lote 1, Lote 2"
+                    className="w-28 rounded-lg border border-amber-300 bg-white px-2 py-1 text-xs font-bold text-amber-950"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {['', 'Lote 1', 'Lote 2', 'Lote 3'].map((preset) => (
+                    <button
+                      key={preset || 'none'}
+                      type="button"
+                      onClick={() => setLoteNombre(preset)}
+                      className={`rounded-md px-2 py-0.5 text-[10px] font-bold transition ${
+                        loteNombre === preset
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'bg-white text-slate-600 ring-1 ring-amber-200 hover:bg-amber-100'
+                      }`}
+                    >
+                      {preset || 'Sin lote'}
+                    </button>
+                  ))}
                 </div>
               </div>
 

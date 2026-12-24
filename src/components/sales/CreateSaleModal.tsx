@@ -46,6 +46,7 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
     photos,
     selectedBoxId,
     createSale,
+    appendItemsToExistingSale,
     getDefaultCollectorName,
     pushToast,
     setActiveTab,
@@ -72,6 +73,8 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
 
   const [cliente, setCliente] = useState('');
   const [telefono, setTelefono] = useState('');
+  const [loteNombre, setLoteNombre] = useState('');
+  const [appendTargetSaleId, setAppendTargetSaleId] = useState<string>('');
   const [showClientSuggestions, setShowClientSuggestions] = useState(false);
   const [fecha, setFecha] = useState(() => new Date().toISOString().slice(0, 10));
   const [fechaProximoPago, setFechaProximoPago] = useState('');
@@ -139,6 +142,19 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
     () => knownClients.find((c) => c.cliente.toLowerCase() === cliente.trim().toLowerCase()) ?? null,
     [cliente, knownClients]
   );
+
+  // Existing sales/lotes for the typed/selected client so the seller can select Lote 1 / Lote 2 directly
+  const existingClientSales = useMemo(() => {
+    const q = cliente.trim().toLowerCase();
+    if (!q) return [];
+    return state.sales.filter((s) => s.cliente.trim().toLowerCase() === q);
+  }, [cliente, state.sales]);
+
+  useEffect(() => {
+    if (appendTargetSaleId && !existingClientSales.some((s) => s.id === appendTargetSaleId)) {
+      setAppendTargetSaleId('');
+    }
+  }, [appendTargetSaleId, existingClientSales]);
 
   // Quick collector chips (avoids typos splitting Arqueo de Caja)
   const collectorChips = useMemo(() => {
@@ -225,6 +241,8 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
     setLoteCantidadAprox(5);
     setCliente(initialClient?.cliente ?? '');
     setTelefono(initialClient?.telefono ?? '');
+    setLoteNombre('');
+    setAppendTargetSaleId('');
     setShowClientSuggestions(false);
     setFecha(today);
     setFechaProximoPago('');
@@ -549,8 +567,55 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
     e.preventDefault();
     if (!canSubmit) return;
 
+    const mappedItems =
+      saleMode === 'lote_libre'
+        ? []
+        : selectedProducts.map((p) => {
+            const sellQty = Math.min(
+              Math.max(1, p.cantidad),
+              Math.max(1, qtyByProductId[p.id] ?? Math.max(1, p.cantidad))
+            );
+            const unitPrice =
+              p.precioVendidoReal > 0 && p.cantidad > 0
+                ? p.precioVendidoReal / p.cantidad
+                : p.precioFinal;
+            return {
+              productId: p.id,
+              boxId: p.boxId,
+              codigo: p.codigo,
+              nombre: p.nombre,
+              cantidad: sellQty,
+              precioLista: round2(unitPrice * sellQty),
+            };
+          });
+
+    const initialPaymentPayload =
+      abonoMonto > 0
+        ? {
+            montoBs: round2(abonoMonto),
+            metodo: abonoMetodo,
+            nota: abonoNota,
+            fecha: abonoFecha || fecha,
+            cobradoPor: cobradoPor.trim() || getDefaultCollectorName(),
+          }
+        : undefined;
+
+    if (appendTargetSaleId && saleMode === 'articulos') {
+      appendItemsToExistingSale(appendTargetSaleId, {
+        items: mappedItems,
+        addedTotalVenta: round2(totalVenta),
+        fechaProximoPago: saldoPreview > 0 ? fechaProximoPago : undefined,
+        entregado,
+        abonoInicial: initialPaymentPayload,
+        notas,
+      });
+      onClose();
+      return;
+    }
+
     createSale({
       tipoVenta: saleMode,
+      loteNombre: loteNombre.trim() || undefined,
       boxId: saleMode === 'lote_libre' ? loteBoxId || null : selectedProducts[0]?.boxId ?? null,
       loteDescripcion: saleMode === 'lote_libre' ? loteDescripcion.trim() : undefined,
       loteCantidadAprox: saleMode === 'lote_libre' ? loteCantidadAprox : undefined,
@@ -558,39 +623,10 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
       fechaProximoPago: saldoPreview > 0 ? fechaProximoPago : undefined,
       cliente: cliente.trim() || 'Cliente Cochabamba',
       telefono,
-      items:
-        saleMode === 'lote_libre'
-          ? []
-          : selectedProducts.map((p) => {
-              const sellQty = Math.min(
-                Math.max(1, p.cantidad),
-                Math.max(1, qtyByProductId[p.id] ?? Math.max(1, p.cantidad))
-              );
-              const unitPrice =
-                p.precioVendidoReal > 0 && p.cantidad > 0
-                  ? p.precioVendidoReal / p.cantidad
-                  : p.precioFinal;
-              return {
-                productId: p.id,
-                boxId: p.boxId,
-                codigo: p.codigo,
-                nombre: p.nombre,
-                cantidad: sellQty,
-                precioLista: round2(unitPrice * sellQty),
-              };
-            }),
+      items: mappedItems,
       totalVenta: round2(totalVenta),
       entregado,
-      abonoInicial:
-        abonoMonto > 0
-          ? {
-              montoBs: round2(abonoMonto),
-              metodo: abonoMetodo,
-              nota: abonoNota,
-              fecha: abonoFecha || fecha,
-              cobradoPor: cobradoPor.trim() || getDefaultCollectorName(),
-            }
-          : undefined,
+      abonoInicial: initialPaymentPayload,
       notas,
     });
 
@@ -1292,6 +1328,62 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                 </div>
               </div>
 
+              {/* Agrupación / Lote del Cliente (Crear Lote 1 / Lote 2 o sumar a uno existente) */}
+              <div className="rounded-xl border border-amber-200/80 bg-amber-50/40 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-950">
+                    <Boxes className="h-3.5 w-3.5 text-amber-700" />
+                    Lote / Agrupación del Cliente
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {['', 'Lote 1', 'Lote 2', 'Lote 3'].map((preset) => {
+                      const active = !appendTargetSaleId && loteNombre === preset;
+                      return (
+                        <button
+                          key={preset || 'none'}
+                          type="button"
+                          onClick={() => {
+                            setAppendTargetSaleId('');
+                            setLoteNombre(preset);
+                          }}
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-bold transition ${
+                            active
+                              ? 'bg-amber-500 text-slate-950 shadow-sm'
+                              : 'bg-white text-slate-600 ring-1 ring-amber-200 hover:bg-amber-100'
+                          }`}
+                        >
+                          {preset || 'Sin lote'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {saleMode === 'articulos' && existingClientSales.length > 0 && (
+                  <div className="mt-2">
+                    <label className="mb-1 block text-[10px] font-bold uppercase text-amber-900">
+                      O sumar directo a un lote existente de {cliente.trim()}:
+                    </label>
+                    <select
+                      value={appendTargetSaleId}
+                      onChange={(e) => {
+                        setAppendTargetSaleId(e.target.value);
+                        if (e.target.value) setLoteNombre('');
+                      }}
+                      className="w-full rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800"
+                    >
+                      <option value="">➕ Crear nueva venta / nuevo lote</option>
+                      {existingClientSales.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          📦 Sumar a {s.loteNombre ? `${s.loteNombre} (${s.id})` : s.id} • Total{' '}
+                          {formatBsCompact(s.totalVenta)} • Saldo {formatBsCompact(s.saldoPendiente)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">
@@ -1319,8 +1411,8 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Total Acordado (Bs) *
+                  <label className="mb-1 block text-xs font-semibold text-brand-800">
+                    Precio Final Vendido (Bs) *
                   </label>
                   <input
                     type="number"
@@ -1543,9 +1635,11 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                   : 'bg-brand-600 hover:bg-brand-700'
               }`}
             >
-              {saleMode === 'lote_libre'
-                ? 'Registrar Lote para Cliente'
-                : `Registrar Venta (${selectedProducts.length})`}
+              {appendTargetSaleId
+                ? `Sumar a Lote Existente (+${selectedProducts.length})`
+                : saleMode === 'lote_libre'
+                  ? 'Registrar Lote para Cliente'
+                  : `Registrar Venta (${selectedProducts.length})`}
             </button>
           </div>
         </div>
