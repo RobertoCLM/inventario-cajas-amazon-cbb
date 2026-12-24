@@ -97,9 +97,23 @@ export const SalesView: React.FC<SalesViewProps> = ({
     updateSaleItemPrice,
     updateSaleLoteName,
     mergeSalesIntoLote,
+    syncOrphanStockBuyersToSales,
     saveClient,
     deleteClient,
   } = useInventory();
+
+  const orphanStockBuyersCount = useMemo(
+    () =>
+      state.products.filter(
+        (p) =>
+          !p.ventaId &&
+          Boolean(p.compradorNombre?.trim()) &&
+          (p.estado === 'Vendido (100% pagado)' ||
+            p.estado === 'Entregado (Pago Parcial)' ||
+            p.estado === 'Reservado')
+      ).length,
+    [state.products]
+  );
 
   const [selectedSaleIds, setSelectedSaleIds] = useState<string[]>([]);
   const [editingTotalSaleId, setEditingTotalSaleId] = useState<string | null>(null);
@@ -1040,6 +1054,27 @@ export const SalesView: React.FC<SalesViewProps> = ({
         </div>
       ) : (
       <>
+      {/* 1-Click Sync Banner for older Stock items with buyer assigned but no VTA-XXXX */}
+      {orphanStockBuyersCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-indigo-200 bg-indigo-50/85 px-4 py-2.5 text-xs shadow-sm">
+          <div className="text-indigo-950">
+            <strong>
+              {orphanStockBuyersCount} producto{orphanStockBuyersCount === 1 ? '' : 's'}
+            </strong>{' '}
+            en Stock tiene{orphanStockBuyersCount === 1 ? '' : 'n'} cliente asignado sin registro{' '}
+            <span className="font-mono font-bold">VTA-XXXX</span> en Ventas y Abonos.
+          </div>
+          <button
+            type="button"
+            onClick={() => syncOrphanStockBuyersToSales()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-700"
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            Sincronizar a Ventas (VTA)
+          </button>
+        </div>
+      )}
+
       {/* Minimalist Segmented Filter Bar + Client & Lote (Lote 1 / Lote 2) Selectors */}
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -1327,16 +1362,76 @@ export const SalesView: React.FC<SalesViewProps> = ({
                           </p>
                         </div>
                       ) : (
-                        <div className="flex flex-wrap gap-1">
-                          {sale.items.map((it) => (
-                            <span
-                              key={it.productId}
-                              className="inline-flex max-w-full items-center gap-1 rounded bg-white px-1.5 py-0.5 text-[11px] text-slate-700 ring-1 ring-slate-200"
-                            >
-                              <span className="font-mono font-bold">{it.codigo}</span>
-                              <span className="truncate">{it.nombre}</span>
-                            </span>
-                          ))}
+                        <div className="flex flex-col gap-1.5">
+                          {sale.items.map((it) => {
+                            const isEditingChipPrice =
+                              editingItemPrice?.saleId === sale.id &&
+                              editingItemPrice?.productId === it.productId;
+                            return (
+                              <div
+                                key={it.productId}
+                                className="flex items-center justify-between gap-2 rounded-lg bg-white px-2 py-1 text-[11px] text-slate-700 ring-1 ring-slate-200"
+                              >
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                  <span className="shrink-0 font-mono font-bold text-slate-900">
+                                    {it.codigo}
+                                  </span>
+                                  <span className="truncate">{it.nombre}</span>
+                                </div>
+                                {isEditingChipPrice ? (
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step="any"
+                                    autoFocus
+                                    value={editingItemPrice.draft}
+                                    onChange={(e) =>
+                                      setEditingItemPrice((curr) =>
+                                        curr ? { ...curr, draft: e.target.value } : null
+                                      )
+                                    }
+                                    onBlur={() =>
+                                      commitItemPriceEdit(
+                                        sale.id,
+                                        it.productId,
+                                        it.precioAcordado
+                                      )
+                                    }
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        commitItemPriceEdit(
+                                          sale.id,
+                                          it.productId,
+                                          it.precioAcordado
+                                        );
+                                      } else if (e.key === 'Escape') {
+                                        setEditingItemPrice(null);
+                                      }
+                                    }}
+                                    onFocus={(e) => e.target.select()}
+                                    className="w-16 shrink-0 rounded border border-emerald-400 bg-white px-1 py-0.5 text-right text-[11px] font-extrabold text-emerald-800 focus:outline-none"
+                                  />
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEditingItemPrice({
+                                        saleId: sale.id,
+                                        productId: it.productId,
+                                        draft: String(it.precioAcordado),
+                                      })
+                                    }
+                                    title="Toca para editar el monto final vendido de este producto"
+                                    className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-emerald-50 px-1.5 py-0.5 font-extrabold text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-100"
+                                  >
+                                    <span>{formatBsCompact(it.precioAcordado)}</span>
+                                    <Edit3 className="h-2.5 w-2.5 text-emerald-600" />
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
                         </div>
                       )}
                       {dueBadge && (
@@ -1798,17 +1893,77 @@ export const SalesView: React.FC<SalesViewProps> = ({
                             </div>
                           ) : (
                             <>
-                              <div className="flex flex-wrap gap-1">
-                                {sale.items.map((it) => (
-                                  <span
-                                    key={it.productId}
-                                    className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700"
-                                    title={`${it.nombre} — Asignado: ${formatBsCompact(it.precioAcordado)}`}
-                                  >
-                                    <span className="font-mono font-bold">{it.codigo}</span>
-                                    <span className="max-w-[95px] truncate">{it.nombre}</span>
-                                  </span>
-                                ))}
+                              <div className="flex flex-col gap-1">
+                                {sale.items.map((it) => {
+                                  const isEditingChipPrice =
+                                    editingItemPrice?.saleId === sale.id &&
+                                    editingItemPrice?.productId === it.productId;
+                                  return (
+                                    <div
+                                      key={it.productId}
+                                      className="flex items-center justify-between gap-1.5 rounded-md bg-slate-100/90 px-2 py-1 text-[11px] text-slate-700"
+                                      title={`${it.nombre} — Monto final vendido: ${formatBs(it.precioAcordado)}`}
+                                    >
+                                      <div className="flex min-w-0 items-center gap-1">
+                                        <span className="shrink-0 font-mono font-bold text-slate-900">
+                                          {it.codigo}
+                                        </span>
+                                        <span className="max-w-[95px] truncate">{it.nombre}</span>
+                                      </div>
+                                      {isEditingChipPrice ? (
+                                        <input
+                                          type="number"
+                                          min={0}
+                                          step="any"
+                                          autoFocus
+                                          value={editingItemPrice.draft}
+                                          onChange={(e) =>
+                                            setEditingItemPrice((curr) =>
+                                              curr ? { ...curr, draft: e.target.value } : null
+                                            )
+                                          }
+                                          onBlur={() =>
+                                            commitItemPriceEdit(
+                                              sale.id,
+                                              it.productId,
+                                              it.precioAcordado
+                                            )
+                                          }
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                              e.preventDefault();
+                                              commitItemPriceEdit(
+                                                sale.id,
+                                                it.productId,
+                                                it.precioAcordado
+                                              );
+                                            } else if (e.key === 'Escape') {
+                                              setEditingItemPrice(null);
+                                            }
+                                          }}
+                                          onFocus={(e) => e.target.select()}
+                                          className="w-16 shrink-0 rounded border border-emerald-400 bg-white px-1 py-0.5 text-right text-[11px] font-extrabold text-emerald-800 focus:outline-none"
+                                        />
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setEditingItemPrice({
+                                              saleId: sale.id,
+                                              productId: it.productId,
+                                              draft: String(it.precioAcordado),
+                                            })
+                                          }
+                                          title="Clic para editar el monto final vendido de este producto"
+                                          className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 font-extrabold text-emerald-800 ring-1 ring-emerald-200 transition hover:bg-emerald-100"
+                                        >
+                                          <span>{formatBsCompact(it.precioAcordado)}</span>
+                                          <Edit3 className="h-2.5 w-2.5 text-emerald-600" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  );
+                                })}
                               </div>
                               {sale.items.length > 1 && (
                                 <span className="mt-1 inline-block text-[10px] font-bold uppercase text-brand-600">

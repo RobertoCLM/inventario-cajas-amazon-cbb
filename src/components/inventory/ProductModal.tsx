@@ -29,15 +29,14 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const {
     state,
     photos,
-    saveProduct,
     uploadProductPhoto,
     removeProductPhoto,
-    updateSaleBuyer,
     unlinkProductFromSale,
-    saveClient,
+    saveProductWithSaleSync,
     setActiveTab,
     pushToast,
   } = useInventory();
+  const [targetSaleId, setTargetSaleId] = useState('');
   const isMobile = useIsMobileOrTouch();
   const [scanningAi, setScanningAi] = useState(false);
 
@@ -67,6 +66,21 @@ export const ProductModal: React.FC<ProductModalProps> = ({
     () => (editingProduct?.ventaId ? state.sales.find((s) => s.id === editingProduct.ventaId) ?? null : null),
     [editingProduct?.ventaId, state.sales]
   );
+
+  // Existing sales / lotes of the typed buyer (to add this product to Lote 1 / Lote 2 instead of a new VTA)
+  const buyerExistingSales = useMemo(() => {
+    const q = compradorNombre.trim().toLowerCase();
+    if (!q) return [];
+    return state.sales.filter(
+      (s) => s.cliente.trim().toLowerCase() === q && s.id !== editingProduct?.ventaId
+    );
+  }, [compradorNombre, editingProduct?.ventaId, state.sales]);
+
+  useEffect(() => {
+    if (targetSaleId && !buyerExistingSales.some((s) => s.id === targetSaleId)) {
+      setTargetSaleId('');
+    }
+  }, [buyerExistingSales, targetSaleId]);
 
   const knownClients = useMemo(() => {
     const map = new Map<string, { nombre: string; telefono: string }>();
@@ -120,7 +134,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       setFotoKey(editingProduct.fotoKey);
       setFotoNombre(editingProduct.fotoNombre);
       setUploadNote('');
+      setTargetSaleId('');
     } else {
+      setTargetSaleId('');
       const targetBoxId =
         defaultBoxId !== 'ALL' ? defaultBoxId : state.boxes[0]?.id ?? 'box-caja-01';
       const box = state.boxes.find((b) => b.id === targetBoxId);
@@ -265,28 +281,28 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       compradorTelefono: estado === 'Disponible' ? undefined : compradorTelefono.trim() || undefined,
     };
 
-    saveProduct(product);
-
-    // If linked to a Sale and user corrected the buyer, update the Sale's buyer cleanly
-    if (linkedSale && compradorNombre.trim()) {
-      const changed =
-        compradorNombre.trim() !== linkedSale.cliente.trim() ||
-        compradorTelefono.trim() !== linkedSale.telefono.trim();
-      if (changed) {
-        updateSaleBuyer(linkedSale.id, compradorNombre.trim(), compradorTelefono.trim());
-      }
-    } else if (!linkedSale && estado !== 'Disponible' && compradorNombre.trim()) {
-      // Ensure buyer is registered in persistent Clients directory (never overwrites existing clients)
-      const existsInDir = (state.clients ?? []).some(
-        (c) => c.nombre.trim().toLowerCase() === compradorNombre.trim().toLowerCase()
+    // If this product is part of a multi-item combo and the buyer changed,
+    // ask whether to move ONLY this item to the new buyer or rename the whole sale.
+    let moveSingleItemFromCombo = false;
+    if (
+      linkedSale &&
+      linkedSale.items.length > 1 &&
+      compradorNombre.trim() &&
+      compradorNombre.trim().toLowerCase() !== linkedSale.cliente.trim().toLowerCase()
+    ) {
+      moveSingleItemFromCombo = window.confirm(
+        `${linkedSale.id} es un combo de ${linkedSale.items.length} productos de "${linkedSale.cliente}".\n\nACEPTAR = Mover SOLO "${product.codigo}" a "${compradorNombre.trim()}" (nueva venta o lote elegido).\nCANCELAR = Cambiar el cliente de TODA la venta ${linkedSale.id}.`
       );
-      if (!existsInDir) {
-        saveClient({
-          nombre: compradorNombre.trim(),
-          telefono: compradorTelefono.trim(),
-        });
-      }
     }
+
+    // Saves the product AND creates / updates its VTA-XXXX in Ventas y Abonos atomically
+    saveProductWithSaleSync({
+      product,
+      compradorNombre: compradorNombre.trim(),
+      compradorTelefono: compradorTelefono.trim(),
+      targetSaleId: targetSaleId || undefined,
+      moveSingleItemFromCombo,
+    });
     onClose();
   };
 
@@ -584,7 +600,6 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                     type="number"
                     min={0}
                     step="any"
-                    disabled={isLinkedToSale}
                     value={precioVendidoReal}
                     onChange={(e) => {
                       const val = Number(e.target.value);
@@ -635,6 +650,12 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                   {precioVendidoReal > 0 && estado === 'Disponible' && (
                     <p className="mt-1 text-[11px] font-semibold text-amber-700">
                       Se cambiará automáticamente a "Vendido (100% pagado)" al guardar.
+                    </p>
+                  )}
+                  {isLinkedToSale && (
+                    <p className="mt-1 text-[11px] font-semibold text-emerald-700">
+                      Monto final de este producto en {editingProduct?.ventaId}. Si lo cambias, se
+                      actualiza el total y saldo de la venta.
                     </p>
                   )}
                 </>
@@ -704,6 +725,41 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                   />
                 </div>
               </div>
+
+              {/* Live preview of what will happen in Ventas y Abonos */}
+              {compradorNombre.trim() && estado !== 'Disponible' && estado !== 'Uso Personal / Regalo' && (
+                <div className="space-y-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] text-emerald-900">
+                  {linkedSale ? (
+                    <p>
+                      Al guardar se actualiza <strong>{linkedSale.id}</strong> en Ventas y Abonos
+                      (cliente: <strong>{compradorNombre.trim()}</strong>, monto de este producto:{' '}
+                      <strong>{formatBs(precioVendidoReal > 0 ? precioVendidoReal : cantidad * precioFinal)}</strong>).
+                    </p>
+                  ) : (
+                    <p>
+                      Al guardar se registra automáticamente{' '}
+                      <strong>{targetSaleId ? `en ${targetSaleId}` : 'una nueva venta VTA'}</strong> en
+                      Ventas y Abonos para <strong>{compradorNombre.trim()}</strong> por{' '}
+                      <strong>{formatBs(precioVendidoReal > 0 ? precioVendidoReal : cantidad * precioFinal)}</strong>.
+                    </p>
+                  )}
+                  {buyerExistingSales.length > 0 && (!linkedSale || linkedSale.items.length > 1) && (
+                    <select
+                      value={targetSaleId}
+                      onChange={(e) => setTargetSaleId(e.target.value)}
+                      className="w-full rounded-lg border border-emerald-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-800"
+                    >
+                      <option value="">➕ Crear nueva venta para {compradorNombre.trim()}</option>
+                      {buyerExistingSales.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          📦 Sumar a {s.loteNombre ? `${s.loteNombre} (${s.id})` : s.id} • Total{' '}
+                          {formatBs(s.totalVenta)} • Saldo {formatBs(s.saldoPendiente)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              )}
 
               {knownClients.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1 pt-0.5">

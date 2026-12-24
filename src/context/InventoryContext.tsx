@@ -8,6 +8,7 @@ import {
   PaymentMethod,
   PaymentRecord,
   Product,
+  ProductStatus,
   Sale,
   SaleItem,
   SaleType,
@@ -230,6 +231,15 @@ interface InventoryContextValue {
   }) => Sale | null;
   updateSaleBuyer: (saleId: string, cliente: string, telefono?: string) => void;
   unlinkProductFromSale: (productId: string) => void;
+  saveProductWithSaleSync: (payload: {
+    product: Product;
+    compradorNombre?: string;
+    compradorTelefono?: string;
+    targetSaleId?: string;
+    loteNombre?: string;
+    moveSingleItemFromCombo?: boolean;
+  }) => { saleId?: string | null };
+  syncOrphanStockBuyersToSales: () => number;
 
   // Clients directory actions (unlimited independent clients)
   saveClient: (payload: {
@@ -1855,6 +1865,546 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [pushToast]
   );
 
+  const saveProductWithSaleSync = useCallback(
+    (payload: {
+      product: Product;
+      compradorNombre?: string;
+      compradorTelefono?: string;
+      targetSaleId?: string;
+      loteNombre?: string;
+      moveSingleItemFromCombo?: boolean;
+    }): { saleId?: string | null } => {
+      const nowIso = new Date().toISOString();
+      const todayIso = nowIso.slice(0, 10);
+      const collector = getDefaultCollectorName();
+      const cleanBuyer = (payload.compradorNombre ?? payload.product.compradorNombre ?? '').trim();
+      const cleanPhone = (payload.compradorTelefono ?? payload.product.compradorTelefono ?? '').trim();
+      // Business Rule #2: if Precio Vendido Real > 0 and estado is "Disponible", normalize immediately
+      const normalizedPrecioVendido = Math.max(0, Number(payload.product.precioVendidoReal) || 0);
+      const effectiveEstado: ProductStatus =
+        normalizedPrecioVendido > 0 && payload.product.estado === 'Disponible'
+          ? 'Vendido (100% pagado)'
+          : payload.product.estado;
+      const rawProd: Product = {
+        ...payload.product,
+        estado: effectiveEstado,
+        precioVendidoReal: round2(normalizedPrecioVendido),
+        compradorNombre: effectiveEstado === 'Disponible' ? undefined : cleanBuyer || undefined,
+        compradorTelefono: effectiveEstado === 'Disponible' ? undefined : cleanPhone || undefined,
+        updatedAt: nowIso,
+      };
+
+      const isSaleStatus =
+        rawProd.estado === 'Vendido (100% pagado)' ||
+        rawProd.estado === 'Entregado (Pago Parcial)' ||
+        rawProd.estado === 'Reservado';
+
+      const prevState = stateRef.current;
+      const existingSale = rawProd.ventaId
+        ? prevState.sales.find((s) => s.id === rawProd.ventaId)
+        : undefined;
+
+      // Helper to allocate strictly monotonic VTA-XXXX ID
+      const nextMonotonicSaleId = (salesList: Sale[], deletedSales: string[]) => {
+        const allIds = [...salesList.map((s) => s.id), ...deletedSales];
+        let maxNum = 0;
+        for (const sid of allIds) {
+          const m = sid.match(/(\d+)$/);
+          if (m) {
+            const n = parseInt(m[1], 10);
+            if (Number.isFinite(n) && n > maxNum) maxNum = n;
+          }
+        }
+        const used = new Set(allIds);
+        let n = maxNum + 1;
+        let id = `VTA-${String(n).padStart(4, '0')}`;
+        while (used.has(id)) {
+          n++;
+          id = `VTA-${String(n).padStart(4, '0')}`;
+        }
+        return id;
+      };
+
+      let resultingSaleId: string | null = existingSale?.id ?? null;
+      let toastTitle = '';
+      let toastDetail = '';
+      let toastScheduled = false;
+
+      setState((prev) => {
+        const currentExistingSale = rawProd.ventaId
+          ? prev.sales.find((s) => s.id === rawProd.ventaId)
+          : undefined;
+        let nextSales = [...prev.sales];
+        let nextDeletedSales = [...(prev.deletedIds?.sales ?? [])];
+
+        const prodExists = prev.products.some((p) => p.id === rawProd.id);
+        let nextProducts = prodExists
+          ? prev.products.map((p) => (p.id === rawProd.id ? rawProd : p))
+          : [rawProd, ...prev.products];
+
+        const qty = Math.max(1, rawProd.cantidad);
+        const listLineTotal = round2(rawProd.precioFinal * qty);
+        const agreedLineTotal = round2(
+          rawProd.precioVendidoReal > 0 ? rawProd.precioVendidoReal : listLineTotal
+        );
+
+        const buildItemRecord = (): SaleItem => ({
+          productId: rawProd.id,
+          boxId: rawProd.boxId,
+          codigo: rawProd.codigo,
+          nombre: rawProd.nombre,
+          cantidad: qty,
+          precioLista: listLineTotal,
+          precioAcordado: agreedLineTotal,
+        });
+
+        const buildInitialAbonos = (): PaymentRecord[] => {
+          if (rawProd.estado === 'Vendido (100% pagado)' && agreedLineTotal > 0) {
+            return [
+              {
+                id: createId('abn'),
+                fecha: todayIso,
+                montoBs: agreedLineTotal,
+                metodo: 'Efectivo',
+                nota: 'Pago #1 (Desde Stock)',
+                cobradoPor: collector,
+              },
+            ];
+          }
+          if (rawProd.estado === 'Entregado (Pago Parcial)' && (rawProd.montoPagadoParcial ?? 0) > 0) {
+            return [
+              {
+                id: createId('abn'),
+                fecha: rawProd.fechaPagoParcial || todayIso,
+                montoBs: round2(rawProd.montoPagadoParcial ?? 0),
+                metodo: 'QR',
+                nota: 'Pago #1 (Desde Stock)',
+                cobradoPor: collector,
+              },
+            ];
+          }
+          if (rawProd.estado === 'Reservado' && (rawProd.montoSena ?? 0) > 0) {
+            return [
+              {
+                id: createId('abn'),
+                fecha: rawProd.fechaSena || todayIso,
+                montoBs: round2(rawProd.montoSena ?? 0),
+                metodo: 'QR',
+                nota: 'Seña de reserva (Desde Stock)',
+                cobradoPor: collector,
+              },
+            ];
+          }
+          return [];
+        };
+
+        // CASE 1: Product is ALREADY linked to an existing VTA-XXXX
+        if (currentExistingSale) {
+          const buyerChanged =
+            Boolean(cleanBuyer) &&
+            (cleanBuyer.toLowerCase() !== currentExistingSale.cliente.trim().toLowerCase() ||
+              cleanPhone !== currentExistingSale.telefono.trim());
+
+          // Subcase 1a: Move just THIS single item out of a multi-item combo to a new buyer / target sale
+          if (
+            payload.moveSingleItemFromCombo &&
+            currentExistingSale.items.length > 1 &&
+            cleanBuyer
+          ) {
+            const removedItem = currentExistingSale.items.find((i) => i.productId === rawProd.id);
+            const remainingItems = currentExistingSale.items.filter(
+              (i) => i.productId !== rawProd.id
+            );
+            const nextOldTotal = round2(
+              Math.max(0, currentExistingSale.totalVenta - (removedItem?.precioAcordado ?? 0))
+            );
+            nextSales = nextSales.map((s) =>
+              s.id === currentExistingSale.id
+                ? recalculateSale({
+                    ...s,
+                    items: remainingItems,
+                    totalVenta: nextOldTotal,
+                    updatedAt: nowIso,
+                  })
+                : s
+            );
+
+            const targetExisting = payload.targetSaleId
+              ? nextSales.find((s) => s.id === payload.targetSaleId)
+              : undefined;
+
+            if (targetExisting) {
+              resultingSaleId = targetExisting.id;
+              const appendedItem = buildItemRecord();
+              nextSales = nextSales.map((s) =>
+                s.id === targetExisting.id
+                  ? recalculateSale({
+                      ...s,
+                      items: [...s.items, appendedItem],
+                      totalVenta: round2(s.totalVenta + agreedLineTotal),
+                      updatedAt: nowIso,
+                    })
+                  : s
+              );
+              nextProducts = nextProducts.map((p) =>
+                p.id === rawProd.id ? { ...p, ventaId: targetExisting.id, updatedAt: nowIso } : p
+              );
+              toastTitle = `Ítem movido a ${targetExisting.loteNombre || targetExisting.id} (${targetExisting.cliente})`;
+              toastDetail = `Monto asignado: ${formatBsCompact(agreedLineTotal)}`;
+            } else {
+              const newId = nextMonotonicSaleId(nextSales, nextDeletedSales);
+              resultingSaleId = newId;
+              const newSale = recalculateSale({
+                id: newId,
+                loteNombre: payload.loteNombre?.trim() || undefined,
+                tipoVenta: 'articulos',
+                boxId: rawProd.boxId,
+                fecha: todayIso,
+                cliente: cleanBuyer,
+                telefono: cleanPhone,
+                items: [buildItemRecord()],
+                totalVenta: agreedLineTotal,
+                totalPagado: 0,
+                saldoPendiente: agreedLineTotal,
+                entregado: currentExistingSale.entregado,
+                estadoPago: 'Sin Abonos',
+                abonos:
+                  currentExistingSale.estadoPago === 'Pagado 100%'
+                    ? [
+                        {
+                          id: createId('abn'),
+                          fecha: todayIso,
+                          montoBs: agreedLineTotal,
+                          metodo: 'Efectivo',
+                          nota: `Reasignado desde ${currentExistingSale.id}`,
+                          cobradoPor: collector,
+                        },
+                      ]
+                    : [],
+                notas: `Reasignado desde Stock (${currentExistingSale.id})`,
+                updatedAt: nowIso,
+              });
+              nextSales = [newSale, ...nextSales];
+              nextProducts = nextProducts.map((p) =>
+                p.id === rawProd.id ? { ...p, ventaId: newId, updatedAt: nowIso } : p
+              );
+              toastTitle = `Nueva venta ${newId} creada para ${cleanBuyer}`;
+              toastDetail = `${rawProd.codigo} • Monto final: ${formatBsCompact(agreedLineTotal)}`;
+            }
+          } else {
+            // Subcase 1b: Update existing VTA-XXXX in place (buyer, item name/codigo, and/or sold price)
+            const updatedItems = currentExistingSale.items.map((it) =>
+              it.productId === rawProd.id
+                ? {
+                    ...it,
+                    codigo: rawProd.codigo,
+                    nombre: rawProd.nombre,
+                    cantidad: qty,
+                    precioLista: listLineTotal,
+                    precioAcordado: agreedLineTotal,
+                  }
+                : it
+            );
+            const nextTotal = round2(updatedItems.reduce((acc, it) => acc + it.precioAcordado, 0));
+            const updatedSale = recalculateSale({
+              ...currentExistingSale,
+              cliente: cleanBuyer || currentExistingSale.cliente,
+              telefono: cleanPhone || currentExistingSale.telefono,
+              items: updatedItems,
+              totalVenta: nextTotal,
+              updatedAt: nowIso,
+            });
+            if (updatedSale.estadoPago === 'Pagado 100%') {
+              updatedSale.fechaProximoPago = undefined;
+            }
+            nextSales = nextSales.map((s) => (s.id === currentExistingSale.id ? updatedSale : s));
+            resultingSaleId = currentExistingSale.id;
+            if (buyerChanged) {
+              toastTitle = `Venta ${currentExistingSale.id} actualizada → ${updatedSale.cliente}`;
+              toastDetail = `Monto final: ${formatBsCompact(updatedSale.totalVenta)}`;
+            } else {
+              toastTitle = `Producto y venta ${currentExistingSale.id} actualizados`;
+              toastDetail = `Precio vendido: ${formatBsCompact(agreedLineTotal)}`;
+            }
+          }
+        }
+        // CASE 2: Product is NOT yet linked to any VTA-XXXX, AND user assigned a buyer with a sale status!
+        else if (isSaleStatus && cleanBuyer) {
+          const targetExisting = payload.targetSaleId
+            ? nextSales.find((s) => s.id === payload.targetSaleId)
+            : undefined;
+
+          if (targetExisting) {
+            resultingSaleId = targetExisting.id;
+            const appendedItem = buildItemRecord();
+            const initialAbonos = buildInitialAbonos();
+            const updatedTarget = recalculateSale({
+              ...targetExisting,
+              tipoVenta: 'articulos',
+              items: [...targetExisting.items, appendedItem],
+              totalVenta: round2(targetExisting.totalVenta + agreedLineTotal),
+              abonos: [...targetExisting.abonos, ...initialAbonos],
+              entregado: targetExisting.entregado || rawProd.estado !== 'Reservado',
+              updatedAt: nowIso,
+            });
+            if (updatedTarget.estadoPago === 'Pagado 100%') {
+              updatedTarget.fechaProximoPago = undefined;
+            }
+            nextSales = nextSales.map((s) => (s.id === targetExisting.id ? updatedTarget : s));
+            nextProducts = nextProducts.map((p) =>
+              p.id === rawProd.id
+                ? {
+                    ...p,
+                    ventaId: targetExisting.id,
+                    precioVendidoReal: agreedLineTotal,
+                    updatedAt: nowIso,
+                  }
+                : p
+            );
+            toastTitle = `✅ ${rawProd.codigo} sumado a ${targetExisting.loteNombre || targetExisting.id}`;
+            toastDetail = `Cliente: ${targetExisting.cliente} • Nuevo total: ${formatBsCompact(updatedTarget.totalVenta)}`;
+          } else {
+            const newId = nextMonotonicSaleId(nextSales, nextDeletedSales);
+            resultingSaleId = newId;
+            const initialAbonos = buildInitialAbonos();
+            const newSale = recalculateSale({
+              id: newId,
+              loteNombre: payload.loteNombre?.trim() || undefined,
+              tipoVenta: 'articulos',
+              boxId: rawProd.boxId,
+              fecha:
+                rawProd.estado === 'Entregado (Pago Parcial)'
+                  ? rawProd.fechaPagoParcial || todayIso
+                  : rawProd.estado === 'Reservado'
+                    ? rawProd.fechaSena || todayIso
+                    : todayIso,
+              cliente: cleanBuyer,
+              telefono: cleanPhone,
+              items: [buildItemRecord()],
+              totalVenta: agreedLineTotal,
+              totalPagado: 0,
+              saldoPendiente: agreedLineTotal,
+              entregado: rawProd.estado !== 'Reservado',
+              estadoPago: 'Sin Abonos',
+              abonos: initialAbonos,
+              notas: 'Registrado automáticamente desde Stock',
+              updatedAt: nowIso,
+            });
+            nextSales = [newSale, ...nextSales];
+            nextProducts = nextProducts.map((p) =>
+              p.id === rawProd.id
+                ? {
+                    ...p,
+                    ventaId: newId,
+                    precioVendidoReal: agreedLineTotal,
+                    updatedAt: nowIso,
+                  }
+                : p
+            );
+            toastTitle = `✅ Venta ${newId} creada en Ventas y Abonos`;
+            toastDetail = `${cleanBuyer} • ${rawProd.codigo} • Monto final: ${formatBsCompact(agreedLineTotal)} • Saldo: ${formatBsCompact(newSale.saldoPendiente)}`;
+          }
+        }
+
+        // Sync products & sales consistently + ensure client exists in persistent directory
+        const synced = syncProductsAndSales(nextProducts, nextSales);
+        const prevClients = prev.clients ?? [];
+        const hasBuyer =
+          !cleanBuyer ||
+          prevClients.some((c) => c.nombre.trim().toLowerCase() === cleanBuyer.toLowerCase());
+        const nextClients = hasBuyer
+          ? prevClients.map((c) =>
+              cleanBuyer &&
+              c.nombre.trim().toLowerCase() === cleanBuyer.toLowerCase() &&
+              cleanPhone &&
+              !c.telefono
+                ? { ...c, telefono: cleanPhone, updatedAt: nowIso }
+                : c
+            )
+          : [
+              {
+                id: createId('cli'),
+                nombre: cleanBuyer,
+                telefono: cleanPhone,
+                updatedAt: nowIso,
+              },
+              ...prevClients,
+            ];
+
+        if (toastTitle && !toastScheduled) {
+          toastScheduled = true;
+          const capturedTitle = toastTitle;
+          const capturedDetail = toastDetail;
+          queueMicrotask(() => {
+            pushToast({ type: 'success', title: capturedTitle, detail: capturedDetail });
+          });
+        }
+
+        return {
+          ...prev,
+          updatedAt: nowIso,
+          products: synced.products,
+          sales: synced.sales,
+          clients: nextClients,
+          deletedIds: {
+            boxes: prev.deletedIds?.boxes ?? [],
+            products: prev.deletedIds?.products ?? [],
+            sales: nextDeletedSales,
+            payments: prev.deletedIds?.payments ?? [],
+            clients: prev.deletedIds?.clients ?? [],
+          },
+        };
+      });
+
+      return { saleId: resultingSaleId };
+    },
+    [getDefaultCollectorName, pushToast]
+  );
+
+  const syncOrphanStockBuyersToSales = useCallback((): number => {
+    const prevState = stateRef.current;
+    const orphans = prevState.products.filter(
+      (p) =>
+        !p.ventaId &&
+        Boolean(p.compradorNombre?.trim()) &&
+        (p.estado === 'Vendido (100% pagado)' ||
+          p.estado === 'Entregado (Pago Parcial)' ||
+          p.estado === 'Reservado')
+    );
+    if (orphans.length === 0) return 0;
+
+    const nowIso = new Date().toISOString();
+    const todayIso = nowIso.slice(0, 10);
+    const collector = getDefaultCollectorName();
+
+    // Group orphan items by buyer + status so items for the same client become clean VTA-XXXX sales
+    const groups = new Map<string, Product[]>();
+    for (const p of orphans) {
+      const key = `${(p.compradorNombre || '').trim().toLowerCase()}__${p.estado}`;
+      const list = groups.get(key) ?? [];
+      list.push(p);
+      groups.set(key, list);
+    }
+
+    setState((prev) => {
+      const allKnownIds = [
+        ...prev.sales.map((s) => s.id),
+        ...(prev.deletedIds?.sales ?? []),
+      ];
+      let maxNum = 0;
+      for (const sid of allKnownIds) {
+        const m = sid.match(/(\d+)$/);
+        if (m) {
+          const n = parseInt(m[1], 10);
+          if (Number.isFinite(n) && n > maxNum) maxNum = n;
+        }
+      }
+      const usedIds = new Set(allKnownIds);
+      const nextSalesToAdd: Sale[] = [];
+      const prodToSaleId = new Map<string, string>();
+      const prodToPrice = new Map<string, number>();
+
+      for (const groupProds of groups.values()) {
+        maxNum++;
+        let saleId = `VTA-${String(maxNum).padStart(4, '0')}`;
+        while (usedIds.has(saleId)) {
+          maxNum++;
+          saleId = `VTA-${String(maxNum).padStart(4, '0')}`;
+        }
+        usedIds.add(saleId);
+
+        const first = groupProds[0];
+        const items: SaleItem[] = groupProds.map((p) => {
+          const qty = Math.max(1, p.cantidad);
+          const listP = round2(p.precioFinal * qty);
+          const soldP = round2(p.precioVendidoReal > 0 ? p.precioVendidoReal : listP);
+          prodToSaleId.set(p.id, saleId);
+          prodToPrice.set(p.id, soldP);
+          return {
+            productId: p.id,
+            boxId: p.boxId,
+            codigo: p.codigo,
+            nombre: p.nombre,
+            cantidad: qty,
+            precioLista: listP,
+            precioAcordado: soldP,
+          };
+        });
+        const totalVenta = round2(items.reduce((acc, i) => acc + i.precioAcordado, 0));
+        let paidBs = 0;
+        let payDate = todayIso;
+        if (first.estado === 'Vendido (100% pagado)') {
+          paidBs = totalVenta;
+        } else if (first.estado === 'Entregado (Pago Parcial)') {
+          paidBs = round2(groupProds.reduce((acc, p) => acc + (p.montoPagadoParcial ?? 0), 0));
+          payDate = groupProds.find((p) => p.fechaPagoParcial)?.fechaPagoParcial || todayIso;
+        } else if (first.estado === 'Reservado') {
+          paidBs = round2(groupProds.reduce((acc, p) => acc + (p.montoSena ?? 0), 0));
+          payDate = groupProds.find((p) => p.fechaSena)?.fechaSena || todayIso;
+        }
+
+        const sale = recalculateSale({
+          id: saleId,
+          tipoVenta: 'articulos',
+          boxId: first.boxId,
+          fecha: payDate,
+          cliente: (first.compradorNombre || '').trim() || 'Cliente',
+          telefono: (first.compradorTelefono || '').trim(),
+          items,
+          totalVenta,
+          totalPagado: 0,
+          saldoPendiente: totalVenta,
+          entregado: first.estado !== 'Reservado',
+          estadoPago: 'Sin Abonos',
+          abonos:
+            paidBs > 0
+              ? [
+                  {
+                    id: createId('abn'),
+                    fecha: payDate,
+                    montoBs: paidBs,
+                    metodo: first.estado === 'Vendido (100% pagado)' ? 'Efectivo' : 'QR',
+                    nota:
+                      first.estado === 'Reservado'
+                        ? 'Seña sincronizada desde Stock'
+                        : 'Pago sincronizado desde Stock',
+                    cobradoPor: collector,
+                  },
+                ]
+              : [],
+          notas: 'Sincronizado automáticamente desde Stock',
+          updatedAt: nowIso,
+        });
+        nextSalesToAdd.push(sale);
+      }
+
+      const updatedProducts = prev.products.map((p) =>
+        prodToSaleId.has(p.id)
+          ? {
+              ...p,
+              ventaId: prodToSaleId.get(p.id)!,
+              precioVendidoReal: prodToPrice.get(p.id) ?? p.precioVendidoReal,
+              updatedAt: nowIso,
+            }
+          : p
+      );
+      const synced = syncProductsAndSales(updatedProducts, [...nextSalesToAdd, ...prev.sales]);
+      return {
+        ...prev,
+        updatedAt: nowIso,
+        products: synced.products,
+        sales: synced.sales,
+      };
+    });
+
+    pushToast({
+      type: 'success',
+      title: `✅ ${orphans.length} producto(s) sincronizados a Ventas y Abonos`,
+      detail: `Se crearon ${groups.size} registro(s) VTA-XXXX vinculados con sus clientes.`,
+    });
+    return groups.size;
+  }, [getDefaultCollectorName, pushToast]);
+
   const updateSaleTotal = useCallback(
     (saleId: string, newTotalBs: number) => {
       const cleanTotal = round2(Math.max(0, Number(newTotalBs) || 0));
@@ -3188,6 +3738,8 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       mergeSalesIntoLote,
       updateSaleBuyer,
       unlinkProductFromSale,
+      saveProductWithSaleSync,
+      syncOrphanStockBuyersToSales,
       saveClient,
       deleteClient,
       importExcelFile,
@@ -3254,6 +3806,8 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       mergeSalesIntoLote,
       updateSaleBuyer,
       unlinkProductFromSale,
+      saveProductWithSaleSync,
+      syncOrphanStockBuyersToSales,
       saveClient,
       deleteClient,
       importExcelFile,
