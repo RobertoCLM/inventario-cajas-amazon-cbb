@@ -488,7 +488,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
         if (savedState && savedState.products.length > 0) {
           const synced = syncProductsAndSales(savedState.products, savedState.sales ?? []);
-          setState({
+          let nextState: AppState = {
             ...EMPTY_APP_STATE,
             ...savedState,
             cloudConfig: applyInvitePatch({
@@ -498,7 +498,88 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             products: synced.products,
             sales: synced.sales,
             auditLogs: [...synced.fixes, ...(savedState.auditLogs ?? [])].slice(0, 60),
-          });
+          };
+
+          // One-time refresh of CAJA-01 from Control_Inventario_Ventas_Caja_01.xlsx with exact aligned photos
+          // (preserves CAJA-02-11, CAJA-03-12, and all existing Ventas_y_Abonos)
+          const CAJA01_SYNC_FLAG = 'amazon_cbb_caja01_synced_v2';
+          if (window.localStorage.getItem(CAJA01_SYNC_FLAG) !== '1') {
+            try {
+              const caja01Sample = WORKSPACE_SAMPLE_FILES[0];
+              const res = await fetch(caja01Sample.url);
+              if (res.ok && active) {
+                // Remove old shifted CAJA-01 photos before re-extracting exact aligned ones
+                for (const [key, rec] of savedPhotos.entries()) {
+                  if (rec.boxCode.toUpperCase() === 'CAJA-01') {
+                    await photoStorage.deletePhoto(key);
+                  }
+                }
+                const buffer = await res.arrayBuffer();
+                const imported = await importExcelWorkbook(buffer, caja01Sample.fileName, {
+                  photoStorage,
+                  overrideBoxCode: caja01Sample.boxCode,
+                  overrideCostoBs: caja01Sample.costoBs,
+                  maxImageDimensionPx: 720,
+                  imageQuality: 0.76,
+                });
+
+                const existingCaja01Box = nextState.boxes.find(
+                  (b) => b.codigo.toUpperCase() === 'CAJA-01' || b.id === 'box-caja-01'
+                );
+                const targetBoxId = existingCaja01Box?.id ?? imported.box.id;
+                const prevByCode = new Map(
+                  nextState.products
+                    .filter((p) => p.boxId === targetBoxId)
+                    .map((p) => [p.codigo.toUpperCase(), p])
+                );
+
+                const refreshedCaja01Products = imported.products.map((p) => {
+                  const prevProd = prevByCode.get(p.codigo.toUpperCase());
+                  return {
+                    ...p,
+                    id: prevProd?.id ?? p.id,
+                    boxId: targetBoxId,
+                    ventaId: prevProd?.ventaId ?? null,
+                    publicado: prevProd?.publicado,
+                    fechaPublicacion: prevProd?.fechaPublicacion,
+                    updatedAt: new Date().toISOString(),
+                  };
+                });
+
+                const otherProducts = nextState.products.filter((p) => p.boxId !== targetBoxId);
+                const reSynced = syncProductsAndSales(
+                  [...refreshedCaja01Products, ...otherProducts],
+                  nextState.sales
+                );
+                nextState = {
+                  ...nextState,
+                  updatedAt: new Date().toISOString(),
+                  boxes: existingCaja01Box
+                    ? nextState.boxes.map((b) =>
+                        b.id === targetBoxId
+                          ? { ...b, ...imported.box, id: targetBoxId, estadoLote: 'Activa' }
+                          : b
+                      )
+                    : [imported.box, ...nextState.boxes],
+                  products: reSynced.products,
+                  sales: reSynced.sales,
+                };
+
+                const refreshedPhotos = await photoStorage.getAllPhotos();
+                if (active) setPhotos(refreshedPhotos);
+                window.localStorage.setItem(CAJA01_SYNC_FLAG, '1');
+                pushToast({
+                  type: 'success',
+                  title: 'Caja 01 actualizada desde la planilla',
+                  detail: `${refreshedCaja01Products.length} ítems y ${imported.photosExtracted} fotos exactas alineadas (sin tocar Caja 02 ni tus ventas).`,
+                });
+              }
+            } catch (syncErr) {
+              console.warn('No se pudo refrescar Caja 01 automáticamente:', syncErr);
+            }
+          }
+
+          setState(nextState);
           hydratedRef.current = true;
           if (invite) {
             setActiveTab('cloud');
@@ -526,6 +607,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             });
           } else {
             await loadWorkspaceSamples(false);
+            window.localStorage.setItem('amazon_cbb_caja01_synced_v2', '1');
           }
           if (active) setIsBooting(false);
         }

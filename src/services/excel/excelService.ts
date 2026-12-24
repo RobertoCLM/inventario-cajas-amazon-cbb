@@ -438,6 +438,38 @@ export async function importExcelWorkbook(
     .slice(0, 5)
     .toUpperCase();
 
+  // Detect 1-based vs 0-based Excel drawing anchor row offset automatically.
+  // E.g. Control_Inventario_Ventas_Caja_01 anchors product photos at Excel row 5..44
+  // while SheetJS 0-based product rows are 4..43 -> photoRowOffset = 1.
+  let firstProductRow = -1;
+  let lastProductRow = -1;
+  for (let r = headerRowIdx + 1; r < rows.length; r++) {
+    const row = rows[r] ?? [];
+    const firstCell = toStr(row[0]);
+    const secondCell = toStr(row[1]);
+    const thirdCell = toStr(row[2]);
+    if (
+      /^(total|sumaria|resumen)/i.test(firstCell) ||
+      /^(total|sumaria)/i.test(secondCell) ||
+      (!firstCell && !secondCell && !thirdCell)
+    ) {
+      continue;
+    }
+    if (firstProductRow === -1) firstProductRow = r;
+    lastProductRow = r;
+  }
+
+  const photoRowOffset =
+    firstProductRow !== -1 &&
+    lastProductRow !== -1 &&
+    !embeddedPhotosByRow.has(firstProductRow) &&
+    embeddedPhotosByRow.has(firstProductRow + 1) &&
+    embeddedPhotosByRow.has(lastProductRow + 1)
+      ? 1
+      : 0;
+
+  const importNowIso = new Date().toISOString();
+
   for (let r = headerRowIdx + 1; r < rows.length; r++) {
     const row = rows[r] ?? [];
     const firstCell = toStr(row[0]);
@@ -589,13 +621,16 @@ export async function importExcelWorkbook(
     if (!product) continue;
 
     // Enforce Mandatory Business Rule #2 on import
-    const { product: enforced, autoFixedReason } = enforceProductBusinessRules(product);
+    const { product: enforced, autoFixedReason } = enforceProductBusinessRules({
+      ...product,
+      updatedAt: importNowIso,
+    });
     if (autoFixedReason) {
       autoFixedStatusCount++;
     }
 
-    // Attach & compress embedded Excel photo for this exact 0-based row `r`
-    const rawBlob = embeddedPhotosByRow.get(r);
+    // Attach & compress embedded Excel photo for this exact row (auto-corrected for 1-based anchors)
+    const rawBlob = embeddedPhotosByRow.get(r + photoRowOffset);
     if (rawBlob) {
       try {
         const compressed = await compressImageBlob(rawBlob, {

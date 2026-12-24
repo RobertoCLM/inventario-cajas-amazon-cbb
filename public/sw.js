@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cajas-amazon-cbb-pwa-v2';
+const CACHE_NAME = 'cajas-amazon-cbb-pwa-v3';
 const CORE_ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {

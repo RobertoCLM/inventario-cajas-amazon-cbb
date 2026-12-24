@@ -460,7 +460,7 @@ export async function syncPhotosBidirectionalWithDrive(
   onProgress?: (done: number, total: number, phase: 'download' | 'upload') => void
 ): Promise<{ downloaded: number; uploaded: number; skippedUploads: number; quotaExceeded: boolean }> {
   const boxFolders = await listDriveSubfolders(accessToken, fotosRootFolderId);
-  const remoteKeySet = new Set<string>();
+  const remoteTimeMap = new Map<string, number>();
   const toDownload: Array<{
     boxCode: string;
     productCode: string;
@@ -473,8 +473,12 @@ export async function syncPhotosBidirectionalWithDrive(
     for (const f of files) {
       const productCode = f.name.replace(/\.(webp|jpg|jpeg|png)$/i, '');
       const key = buildCanonicalPhotoKey(bf.name, productCode);
-      remoteKeySet.add(key);
-      if (!localPhotos.has(key)) {
+      const remoteTs = f.modifiedTime ? Date.parse(f.modifiedTime) || 0 : 0;
+      remoteTimeMap.set(key, remoteTs);
+      const localRec = localPhotos.get(key);
+      const localTs = localRec?.updatedAt ? Date.parse(localRec.updatedAt) || 0 : 0;
+      // Download if missing locally OR if Drive has a significantly newer replacement photo (>60s)
+      if (!localRec || (remoteTs > 0 && remoteTs > localTs + 60_000)) {
         toDownload.push({ boxCode: bf.name, productCode, key, file: f });
       }
     }
@@ -505,8 +509,13 @@ export async function syncPhotosBidirectionalWithDrive(
     }
   }
 
-  // Upload local photos that don't yet exist in Drive
-  const toUpload = Array.from(localPhotos.values()).filter((rec) => !remoteKeySet.has(rec.key));
+  // Upload local photos that don't yet exist in Drive OR are significantly newer locally (>60s)
+  const toUpload = Array.from(localPhotos.values()).filter((rec) => {
+    const remoteTs = remoteTimeMap.get(rec.key);
+    if (remoteTs === undefined) return true;
+    const localTs = rec.updatedAt ? Date.parse(rec.updatedAt) || 0 : 0;
+    return localTs > remoteTs + 60_000;
+  });
   const boxFolderCache = new Map<string, string>(boxFolders.map((bf) => [bf.name, bf.id]));
   let uploaded = 0;
   let skippedUploads = 0;
