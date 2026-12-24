@@ -67,14 +67,14 @@ export const Sidebar: React.FC = () => {
 
   return (
     <aside className="hidden w-64 shrink-0 lg:block">
-      <div className="sticky top-0 flex h-screen flex-col bg-slate-950 text-slate-200">
-        <div className="flex items-center gap-3 border-b border-slate-800/80 px-5 py-5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-slate-950 shadow-lg shadow-amber-500/20">
+      <div className="sticky top-0 flex h-screen flex-col border-r border-white/80 bg-white/60 text-slate-700 shadow-[1px_0_0_rgba(15,23,42,0.06)] backdrop-blur-2xl">
+        <div className="flex items-center gap-3 border-b border-slate-900/[0.06] px-5 py-5">
+          <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-300 via-orange-400 to-amber-500 text-slate-950 shadow-sm shadow-amber-500/25 ring-1 ring-white/80">
             <Boxes className="h-5 w-5 stroke-[2.2]" />
           </div>
           <div>
-            <p className="text-sm font-bold tracking-tight text-white">Cajas Amazon CBB</p>
-            <p className="text-[11px] text-slate-400">Cochabamba, Bolivia • Bs</p>
+            <p className="text-sm font-bold tracking-tight text-slate-900">Cajas Amazon CBB</p>
+            <p className="text-[11px] font-medium text-slate-500">Cochabamba, Bolivia • Bs</p>
           </div>
         </div>
 
@@ -88,41 +88,41 @@ export const Sidebar: React.FC = () => {
                 onClick={() => setActiveTab(item.id)}
                 className={`group flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition-all ${
                   active
-                    ? 'bg-brand-600/20 text-white ring-1 ring-brand-500/40'
-                    : 'text-slate-400 hover:bg-slate-900 hover:text-slate-100'
+                    ? 'bg-brand-600/10 text-brand-700 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] ring-1 ring-brand-500/20'
+                    : 'text-slate-600 hover:bg-white/65 hover:text-slate-900'
                 }`}
               >
                 <Icon
                   className={`h-5 w-5 shrink-0 ${
-                    active ? 'text-brand-400' : 'text-slate-500 group-hover:text-slate-300'
+                    active ? 'text-brand-600' : 'text-slate-400 group-hover:text-slate-600'
                   }`}
                 />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate text-sm font-semibold">{item.label}</span>
                     {item.id === 'sales' && pendingSalesCount > 0 && (
-                      <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-amber-200/70">
                         {pendingSalesCount}
                       </span>
                     )}
                   </div>
-                  <p className="truncate text-[11px] text-slate-500">{item.subtitle}</p>
+                  <p className="truncate text-[11px] text-slate-400">{item.subtitle}</p>
                 </div>
               </button>
             );
           })}
         </nav>
 
-        <div className="border-t border-slate-800/80 p-4">
-          <div className="rounded-xl bg-slate-900/90 p-3 ring-1 ring-slate-800">
+        <div className="border-t border-slate-900/[0.06] p-4">
+          <div className="mac-glass-subtle rounded-2xl p-3">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-slate-300">Almacenamiento</span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-400">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              <span className="font-semibold text-slate-700">Almacenamiento</span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-500/20">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                 Local activo
               </span>
             </div>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">
+            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
               {state.boxes.length} cajas • {state.products.length} ítems • {state.sales.length} ventas
             </p>
           </div>

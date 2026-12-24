@@ -36,18 +36,18 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenQuickSale }) => {
   } = useInventory();
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur-md">
+    <header className="sticky top-0 z-30 border-b border-white/75 bg-white/65 shadow-[0_1px_0_rgba(15,23,42,0.05)] backdrop-blur-2xl">
       <div className="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-6">
         {/* Left: Compact brand mark (mobile) + minimalist box selector bar */}
         <div className="flex min-w-0 items-center gap-2">
           <div
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-amber-400 to-orange-500 text-slate-950 shadow-sm lg:hidden"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-amber-300 to-orange-400 text-slate-950 shadow-sm ring-1 ring-white/80 lg:hidden"
             title="Cajas Amazon CBB"
           >
             <Boxes className="h-4 w-4 stroke-[2.3]" />
           </div>
 
-          <div className="relative flex min-w-0 items-center rounded-xl border border-slate-200/90 bg-slate-50/80 transition focus-within:border-brand-400 focus-within:bg-white">
+          <div className="relative flex min-w-0 items-center rounded-xl border border-slate-200/70 bg-white/70 backdrop-blur-md transition focus-within:border-brand-400 focus-within:bg-white">
             <span className="hidden pl-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400 md:inline">
               Lote
             </span>
@@ -138,7 +138,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenQuickSale }) => {
           </button>
 
           {/* Segmented Import / Excel / PDF utility bar */}
-          <div className="inline-flex items-center divide-x divide-slate-200/90 overflow-hidden rounded-xl border border-slate-200/90 bg-slate-50/70">
+          <div className="inline-flex items-center divide-x divide-slate-200/70 overflow-hidden rounded-xl border border-slate-200/70 bg-white/70 backdrop-blur-md">
             <button
               type="button"
               onClick={() => setActiveTab('import_export')}

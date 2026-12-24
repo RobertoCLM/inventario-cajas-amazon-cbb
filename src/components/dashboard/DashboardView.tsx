@@ -254,12 +254,12 @@ export const DashboardView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Minimalist Pastel Header Banner with Direct Box Selector */}
-      <div className="rounded-3xl border border-slate-200/80 bg-gradient-to-br from-sky-50/90 via-white to-violet-50/70 p-5 shadow-sm sm:p-6">
+      {/* Minimalist macOS Glass Header Banner with Direct Box Selector */}
+      <div className="mac-glass rounded-3xl bg-gradient-to-br from-sky-50/75 via-white/65 to-violet-50/65 p-5 sm:p-6">
         <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100/80 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200/70">
+              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/10 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200/70">
                 <Boxes className="h-3 w-3" />
                 {kpi.boxCodigo}
               </span>
@@ -268,24 +268,42 @@ export const DashboardView: React.FC = () => {
               </span>
             </div>
 
-            <h1 className="mt-2 text-xl font-extrabold tracking-tight text-slate-800 sm:text-2xl">
+            <h1 className="mt-2 text-xl font-extrabold tracking-tight text-slate-900 sm:text-2xl">
               {kpi.boxNombre}
             </h1>
 
-            <p className="mt-1 text-xs leading-relaxed text-slate-500 sm:text-sm">
-              Utilidad Proyectada:{' '}
-              <span className="font-semibold text-slate-700">
-                {formatBsCompact(kpi.proyeccionPrecioFinal)}
-              </span>{' '}
-              − Costo{' '}
-              <span className="font-semibold text-slate-700">
-                {formatBsCompact(kpi.costoBaseCaja)}
-              </span>{' '}
-              ={' '}
-              <span className="inline-flex items-center rounded-md bg-emerald-50 px-1.5 py-0.5 font-bold text-emerald-700 ring-1 ring-emerald-200/70">
-                {formatBsCompact(kpi.utilidadNetaProyectada)} (ROI {formatPct(kpi.roiProyectadoPct)})
-              </span>
-            </p>
+            <div className="mt-2 space-y-1 text-xs leading-relaxed text-slate-600 sm:text-sm">
+              <p>
+                <span className="font-bold text-slate-800">Utilidad Neta Real (Vendido):</span>{' '}
+                <span className="font-semibold text-slate-700">
+                  {formatBsCompact(kpi.totalComprometidoVentas)}
+                </span>{' '}
+                − Costo{' '}
+                <span className="font-semibold text-slate-700">
+                  {formatBsCompact(kpi.costoBaseCaja)}
+                </span>{' '}
+                ={' '}
+                <span
+                  className={`inline-flex items-center rounded-md px-2 py-0.5 font-extrabold ring-1 ${
+                    kpi.utilidadNetaVendida >= 0
+                      ? 'bg-emerald-500/10 text-emerald-700 ring-emerald-300/70'
+                      : 'bg-rose-500/10 text-rose-700 ring-rose-300/70'
+                  }`}
+                >
+                  {formatBsCompact(kpi.utilidadNetaVendida)} (ROI Real {formatPct(kpi.roiVendidoPct)})
+                </span>
+              </p>
+              <p className="text-[11px] text-slate-500 sm:text-xs">
+                Proyectada (P. Final):{' '}
+                <span className="font-semibold text-slate-700">
+                  {formatBsCompact(kpi.proyeccionPrecioFinal)}
+                </span>{' '}
+                − Costo ={' '}
+                <span className="font-bold text-sky-800">
+                  {formatBsCompact(kpi.utilidadNetaProyectada)} (ROI {formatPct(kpi.roiProyectadoPct)})
+                </span>
+              </p>
+            </div>
 
             {/* Minimalist Pastel Box Selector inside Inicio */}
             <div className="mt-4 flex flex-wrap items-center gap-1.5">
@@ -356,7 +374,7 @@ export const DashboardView: React.FC = () => {
 
       {/* Collections & Reservations Agenda ("Hoy toca cobrar...") */}
       {agendaItems.length > 0 && (
-        <div className="rounded-2xl border border-amber-200/90 bg-white p-4 shadow-sm">
+        <div className="mac-glass rounded-2xl border-amber-200/80 p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <div className="rounded-xl bg-amber-100 p-2 text-amber-700">
@@ -475,7 +493,7 @@ export const DashboardView: React.FC = () => {
       {/* Primary KPI Grid */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {/* KPI 1: Total Ítems */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="mac-glass rounded-2xl p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
               Total Ítems / Unidades
@@ -507,7 +525,7 @@ export const DashboardView: React.FC = () => {
         </div>
 
         {/* KPI 2: Costo Base Caja */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="mac-glass rounded-2xl p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
               Costo Base Caja
@@ -532,7 +550,7 @@ export const DashboardView: React.FC = () => {
         </div>
 
         {/* KPI 3: Ingreso Cobrado Real (en mano) */}
-        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-5 shadow-sm">
+        <div className="mac-glass rounded-2xl border-emerald-200/80 bg-emerald-50/45 p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
               Ingreso Cobrado Real (En Mano)
@@ -552,7 +570,7 @@ export const DashboardView: React.FC = () => {
         {/* KPI 4: Por Cobrar en la Calle */}
         <div
           onClick={() => setActiveTab('sales')}
-          className="cursor-pointer rounded-2xl border border-amber-200 bg-amber-50/40 p-5 shadow-sm transition hover:border-amber-300 hover:bg-amber-50/70"
+          className="mac-glass cursor-pointer rounded-2xl border-amber-200/80 bg-amber-50/45 p-5 transition hover:border-amber-300 hover:bg-amber-50/70"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-amber-800">
@@ -575,7 +593,7 @@ export const DashboardView: React.FC = () => {
         </div>
 
         {/* KPI 5: Proyecciones Comparadas */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="mac-glass rounded-2xl p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
               Proyección: Rápida vs. Face vs. Final
@@ -609,38 +627,62 @@ export const DashboardView: React.FC = () => {
           </p>
         </div>
 
-        {/* KPI 6: Utilidad Neta Proyectada (Corrected) */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        {/* KPI 6: Utilidad Neta: Real (Vendido) vs. Proyectada (P. Final) */}
+        <div
+          className={`mac-glass rounded-2xl p-5 ${
+            kpi.utilidadNetaVendida >= 0
+              ? 'border-emerald-300/75 bg-gradient-to-br from-emerald-50/80 via-white/75 to-teal-50/60 ring-1 ring-emerald-200/60'
+              : 'border-rose-300/75 bg-gradient-to-br from-rose-50/80 via-white/75 to-amber-50/55 ring-1 ring-rose-200/60'
+          }`}
+        >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Utilidad Neta Proyectada
+            <span
+              className={`text-xs font-bold uppercase tracking-wider ${
+                kpi.utilidadNetaVendida >= 0 ? 'text-emerald-700' : 'text-rose-700'
+              }`}
+            >
+              Utilidad Neta Real (Vendido)
             </span>
-            <div className="rounded-xl bg-emerald-50 p-2 text-emerald-600">
-              {kpi.utilidadNetaProyectada >= 0 ? (
+            <div
+              className={`rounded-xl p-2 ${
+                kpi.utilidadNetaVendida >= 0
+                  ? 'bg-emerald-100/80 text-emerald-700'
+                  : 'bg-rose-100/80 text-rose-700'
+              }`}
+            >
+              {kpi.utilidadNetaVendida >= 0 ? (
                 <CheckCircle2 className="h-5 w-5" />
               ) : (
-                <AlertTriangle className="h-5 w-5 text-rose-600" />
+                <AlertTriangle className="h-5 w-5" />
               )}
             </div>
           </div>
           <div
-            className={`mt-3 text-3xl font-extrabold ${
-              kpi.utilidadNetaProyectada >= 0 ? 'text-slate-900' : 'text-rose-600'
+            className={`mt-3 text-3xl font-extrabold tracking-tight ${
+              kpi.utilidadNetaVendida >= 0 ? 'text-emerald-800' : 'text-rose-700'
             }`}
           >
-            {formatBs(kpi.utilidadNetaProyectada)}
+            {formatBs(kpi.utilidadNetaVendida)}
           </div>
-          <p className="mt-2 text-xs text-slate-500">
-            Fórmula verificada: <span className="font-mono text-[11px]">P. Final − Costo Caja</span> • ROI:{' '}
-            <strong className="text-emerald-700">{formatPct(kpi.roiProyectadoPct)}</strong>
+          <p className="mt-1.5 text-xs text-slate-600">
+            <span className="font-mono text-[11px]">Vendido − Costo Caja</span> • ROI Real:{' '}
+            <strong className={kpi.utilidadNetaVendida >= 0 ? 'text-emerald-700' : 'text-rose-600'}>
+              {formatPct(kpi.roiVendidoPct)}
+            </strong>
           </p>
+          <div className="mac-glass-subtle mt-2.5 flex flex-wrap items-center justify-between gap-1 rounded-xl px-2.5 py-1.5 text-[11px]">
+            <span className="text-slate-500">Proyectada (P. Final − Costo):</span>
+            <strong className="text-sky-800">
+              {formatBs(kpi.utilidadNetaProyectada)} • ROI {formatPct(kpi.roiProyectadoPct)}
+            </strong>
+          </div>
         </div>
       </div>
 
       {/* Charts Row 1: Projections + Box Comparison */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         {/* Projections Chart */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="mac-glass rounded-2xl p-5">
           <div className="mb-4">
             <h2 className="text-base font-bold text-slate-900">
               Escenarios de Ingreso vs. Recuperación Real ({kpi.boxCodigo})
@@ -674,7 +716,7 @@ export const DashboardView: React.FC = () => {
         </div>
 
         {/* Multi-Box Comparative Chart */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="mac-glass rounded-2xl p-5">
           <div className="mb-4 flex items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold text-slate-900">
@@ -717,7 +759,7 @@ export const DashboardView: React.FC = () => {
       </div>
 
       {/* Category Breakdown Chart + Table */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="mac-glass rounded-2xl p-5">
         <div className="mb-4 flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
           <div>
             <h2 className="text-base font-bold text-slate-900">
@@ -808,7 +850,7 @@ export const DashboardView: React.FC = () => {
       </div>
 
       {/* Price Review Suggestions & Illogical/Extreme Price Alerts */}
-      <div className="rounded-3xl border border-slate-200/80 bg-gradient-to-br from-rose-50/40 via-white to-amber-50/45 p-5 shadow-sm">
+      <div className="mac-glass rounded-3xl bg-gradient-to-br from-rose-50/45 via-white/65 to-amber-50/45 p-5">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <div className="flex items-start gap-2.5">
             <div className="rounded-xl bg-amber-100/80 p-2 text-amber-800 ring-1 ring-amber-200/70">

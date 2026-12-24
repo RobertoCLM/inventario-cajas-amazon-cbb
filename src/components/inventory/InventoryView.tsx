@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Boxes,
   Camera,
+  Check,
   CheckSquare,
   Clock,
   Edit3,
@@ -18,6 +19,7 @@ import {
   ShoppingBag,
   Sparkles,
   Trash2,
+  UserCheck,
   X,
 } from 'lucide-react';
 import { useInventory } from '../../context/InventoryContext';
@@ -75,6 +77,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     selectedBoxId,
     setSelectedBoxId,
     saveProduct,
+    saveProductWithSaleSync,
     deleteProduct,
     applyBulkDiscount,
     uploadProductPhoto,
@@ -106,10 +109,152 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     field: 'precioMenor' | 'precioMayor' | 'precioFinal' | 'precioVendidoReal';
     draft: string;
   } | null>(null);
+  const [inlineBuyerEdit, setInlineBuyerEdit] = useState<{
+    productId: string;
+    draft: string;
+  } | null>(null);
   const isMobile = useIsMobileOrTouch();
   const [viewMode, setViewMode] = useState<'cards' | 'table'>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'cards' : 'table'
   );
+
+  const knownClientOptions = useMemo(() => {
+    const map = new Map<string, { nombre: string; telefono: string }>();
+    for (const c of state.clients ?? []) {
+      const n = c.nombre.trim();
+      if (n) map.set(n.toLowerCase(), { nombre: n, telefono: c.telefono || '' });
+    }
+    for (const s of state.sales) {
+      const n = s.cliente.trim();
+      if (n && !map.has(n.toLowerCase())) {
+        map.set(n.toLowerCase(), { nombre: n, telefono: s.telefono || '' });
+      }
+    }
+    for (const prod of state.products) {
+      const n = (prod.compradorNombre || '').trim();
+      if (n && !map.has(n.toLowerCase())) {
+        map.set(n.toLowerCase(), { nombre: n, telefono: prod.compradorTelefono || '' });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.nombre.localeCompare(b.nombre));
+  }, [state.clients, state.products, state.sales]);
+
+  const commitInlineBuyer = (p: Product) => {
+    if (!inlineBuyerEdit || inlineBuyerEdit.productId !== p.id) return;
+    const cleanName = inlineBuyerEdit.draft.trim();
+    setInlineBuyerEdit(null);
+    if (!cleanName) return;
+
+    const linkedSale = p.ventaId ? salesMap.get(p.ventaId) : undefined;
+    const matchedOpt = knownClientOptions.find(
+      (c) => c.nombre.toLowerCase() === cleanName.toLowerCase()
+    );
+    const matchedPhone =
+      matchedOpt?.telefono || linkedSale?.telefono || p.compradorTelefono || '';
+
+    let moveSingleItemFromCombo = false;
+    if (
+      linkedSale &&
+      linkedSale.items.length > 1 &&
+      cleanName.toLowerCase() !== linkedSale.cliente.trim().toLowerCase()
+    ) {
+      moveSingleItemFromCombo = window.confirm(
+        `${linkedSale.id} es un combo de ${linkedSale.items.length} productos de "${linkedSale.cliente}".\n\nACEPTAR = Mover SOLO "${p.codigo}" a "${cleanName}".\nCANCELAR = Cambiar el cliente de TODA la venta ${linkedSale.id}.`
+      );
+    }
+
+    saveProductWithSaleSync({
+      product: p,
+      compradorNombre: cleanName,
+      compradorTelefono: matchedPhone,
+      moveSingleItemFromCombo,
+    });
+  };
+
+  const renderInlineBuyerControl = (p: Product, fullWidth = false) => {
+    const showControl =
+      p.estado === 'Vendido (100% pagado)' ||
+      p.estado === 'Entregado (Pago Parcial)' ||
+      p.estado === 'Reservado' ||
+      Boolean(p.ventaId);
+    if (!showControl) return null;
+
+    const linkedSale = p.ventaId ? salesMap.get(p.ventaId) : undefined;
+    const buyerName = (linkedSale?.cliente || p.compradorNombre || '').trim();
+    const isEditing = inlineBuyerEdit?.productId === p.id;
+
+    if (isEditing) {
+      return (
+        <div className={`flex items-center gap-1 ${fullWidth ? 'w-full' : 'max-w-[200px]'}`}>
+          <input
+            type="text"
+            list="inventory-inline-clients"
+            autoFocus
+            value={inlineBuyerEdit.draft}
+            onChange={(e) =>
+              setInlineBuyerEdit((curr) => (curr ? { ...curr, draft: e.target.value } : null))
+            }
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitInlineBuyer(p);
+              } else if (e.key === 'Escape') {
+                setInlineBuyerEdit(null);
+              }
+            }}
+            placeholder="Nombre comprador..."
+            className="min-w-0 flex-1 rounded-md border border-indigo-400 bg-white px-2 py-1 text-[11px] font-bold text-slate-900 focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={() => commitInlineBuyer(p)}
+            title="Guardar comprador y sincronizar con Ventas"
+            className="shrink-0 rounded-md bg-emerald-600 p-1 text-white hover:bg-emerald-700"
+          >
+            <Check className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setInlineBuyerEdit(null)}
+            title="Cancelar"
+            className="shrink-0 rounded-md bg-slate-200 p-1 text-slate-600 hover:bg-slate-300"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      );
+    }
+
+    if (buyerName) {
+      return (
+        <button
+          type="button"
+          onClick={() => setInlineBuyerEdit({ productId: p.id, draft: buyerName })}
+          title="Clic para editar comprador (actualiza Ventas y Abonos)"
+          className={`inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-800 ring-1 ring-indigo-200/80 transition hover:bg-indigo-100 ${
+            fullWidth ? 'w-fit max-w-full' : 'w-fit max-w-[195px]'
+          }`}
+        >
+          <UserCheck className="h-3 w-3 shrink-0 text-indigo-600" />
+          <span className="truncate">Comprador: {buyerName}</span>
+          <Edit3 className="h-2.5 w-2.5 shrink-0 text-indigo-500" />
+        </button>
+      );
+    }
+
+    return (
+      <button
+        type="button"
+        onClick={() => setInlineBuyerEdit({ productId: p.id, draft: '' })}
+        title="Clic para asignar quién compró este producto (crea VTA en Ventas)"
+        className="inline-flex w-fit items-center gap-1 rounded-md border border-dashed border-indigo-300 bg-indigo-50/50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 transition hover:bg-indigo-100"
+      >
+        <UserCheck className="h-3 w-3 shrink-0" />
+        <span>+ Comprador</span>
+        <Edit3 className="h-2.5 w-2.5 shrink-0 opacity-80" />
+      </button>
+    );
+  };
 
   const startInlinePrice = (
     p: Product,
@@ -403,8 +548,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
   return (
     <div className="space-y-4">
+      <datalist id="inventory-inline-clients">
+        {knownClientOptions.map((c) => (
+          <option key={c.nombre} value={c.nombre} />
+        ))}
+      </datalist>
       {/* Toolbar */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="mac-glass flex flex-col gap-3 rounded-2xl p-4">
         <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
           <div>
             <h1 className="text-lg font-extrabold text-slate-900">
@@ -720,46 +870,84 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         </div>
       </div>
 
-      {/* Compact Net Profit Summary Card for Selected Box (Final Prices) */}
-      <div className="rounded-2xl border border-slate-200/80 bg-gradient-to-br from-sky-50/70 via-white to-emerald-50/50 p-3.5 shadow-sm">
+      {/* Compact Net Profit Summary Card — Real Sold (Primary) vs Projected (P. Final) */}
+      <div className="mac-glass rounded-2xl p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100/80 px-2.5 py-0.5 text-[10px] font-bold text-indigo-800 ring-1 ring-indigo-200/70">
+            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/10 px-2.5 py-0.5 text-[10px] font-bold text-indigo-700 ring-1 ring-indigo-200/70">
               <Boxes className="h-3 w-3" />
               {boxSummary.boxCodigo}
             </span>
             <h2 className="text-xs font-extrabold text-slate-800 sm:text-sm">
-              Resumen de Utilidad Neta (Precios Finales) — {boxSummary.totalItems} ítems (
-              {boxSummary.totalUnidades} u.)
+              Resumen de Utilidad Neta — {boxSummary.totalItems} ítems ({boxSummary.totalUnidades} u.)
             </h2>
           </div>
-          <span
-            className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ring-1 ${
-              boxSummary.utilidadNetaProyectada >= 0
-                ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
-                : 'bg-rose-50 text-rose-700 ring-rose-200'
-            }`}
-          >
-            ROI {formatPct(boxSummary.roiProyectadoPct)}
-          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ring-1 ${
+                boxSummary.utilidadNetaVendida >= 0
+                  ? 'bg-emerald-500/10 text-emerald-700 ring-emerald-300/70'
+                  : 'bg-rose-500/10 text-rose-700 ring-rose-300/70'
+              }`}
+            >
+              ROI Real {formatPct(boxSummary.roiVendidoPct)}
+            </span>
+            <span className="rounded-full bg-white/70 px-2 py-0.5 text-[10px] font-semibold text-slate-500 ring-1 ring-slate-200/70">
+              Proy. {formatPct(boxSummary.roiProyectadoPct)}
+            </span>
+          </div>
         </div>
 
-        <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <div className="rounded-xl border border-sky-200/70 bg-white/85 px-3 py-2">
-            <span className="block text-[10px] font-bold uppercase tracking-wide text-sky-700">
-              Total Precios Finales
+        <div className="mt-3 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          {/* PRIMARY HIGHLIGHTED: Utilidad Neta Real (Vendido − Costo Caja) */}
+          <div
+            className={`rounded-2xl border px-3.5 py-2.5 backdrop-blur-md ${
+              boxSummary.utilidadNetaVendida >= 0
+                ? 'border-emerald-300/80 bg-gradient-to-br from-emerald-50/90 via-white/85 to-teal-50/75 shadow-sm ring-1 ring-emerald-200/70'
+                : 'border-rose-300/80 bg-gradient-to-br from-rose-50/90 via-white/85 to-amber-50/70 shadow-sm ring-1 ring-rose-200/70'
+            }`}
+          >
+            <span
+              className={`block text-[10px] font-extrabold uppercase tracking-wide ${
+                boxSummary.utilidadNetaVendida >= 0 ? 'text-emerald-700' : 'text-rose-700'
+              }`}
+            >
+              Utilidad Neta Real (Vendido)
+            </span>
+            <span
+              className={`mt-0.5 block text-base font-extrabold tracking-tight sm:text-lg ${
+                boxSummary.utilidadNetaVendida >= 0 ? 'text-emerald-800' : 'text-rose-700'
+              }`}
+            >
+              {formatBs(boxSummary.utilidadNetaVendida)}
+            </span>
+            <span className="block text-[10px] font-medium text-slate-600">
+              Vendido ({formatBsCompact(boxSummary.totalComprometidoVentas)}) − Costo ({formatBsCompact(boxSummary.costoBaseCaja)})
+            </span>
+            {boxSummary.porCobrarCalle > 0 && (
+              <span className="mt-0.5 block text-[10px] font-semibold text-emerald-700/85">
+                En mano: {formatBsCompact(boxSummary.utilidadRealEnMano)}
+              </span>
+            )}
+          </div>
+
+          <div className="mac-glass-subtle rounded-2xl px-3.5 py-2.5">
+            <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-500">
+              Total Vendido Real
             </span>
             <span className="mt-0.5 block text-sm font-extrabold text-slate-900 sm:text-base">
-              {formatBs(boxSummary.proyeccionPrecioFinal)}
+              {formatBs(boxSummary.totalComprometidoVentas)}
             </span>
             <span className="block text-[10px] text-slate-500">
-              {boxSummary.valorUsoPersonal > 0
-                ? `Solo en venta: ${formatBsCompact(boxSummary.proyeccionSoloEnVenta)}`
-                : `Rápida: ${formatBsCompact(boxSummary.proyeccionVentaRapida)}`}
+              Cobrado: {formatBsCompact(boxSummary.ingresoCobradoReal)} • Recup.{' '}
+              {formatPct(boxSummary.porcentajeRecuperacionReal)}
+              {boxSummary.porCobrarCalle > 0
+                ? ` • Calle: ${formatBsCompact(boxSummary.porCobrarCalle)}`
+                : ''}
             </span>
           </div>
 
-          <div className="rounded-xl border border-slate-200/80 bg-white/85 px-3 py-2">
+          <div className="mac-glass-subtle rounded-2xl px-3.5 py-2.5">
             <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-500">
               Costo de Caja
             </span>
@@ -771,34 +959,20 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             </span>
           </div>
 
-          <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/55 px-3 py-2">
-            <span className="block text-[10px] font-bold uppercase tracking-wide text-emerald-700">
-              Utilidad Neta Proyectada
+          <div className="mac-glass-subtle rounded-2xl border-sky-200/70 px-3.5 py-2.5">
+            <span className="block text-[10px] font-bold uppercase tracking-wide text-sky-700">
+              Util. Proyectada (P. Final)
             </span>
             <span
               className={`mt-0.5 block text-sm font-extrabold sm:text-base ${
-                boxSummary.utilidadNetaProyectada >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                boxSummary.utilidadNetaProyectada >= 0 ? 'text-sky-900' : 'text-rose-600'
               }`}
             >
               {formatBs(boxSummary.utilidadNetaProyectada)}
             </span>
-            <span className="block text-[10px] text-emerald-800/75">
-              P. Final − Costo Caja
-            </span>
-          </div>
-
-          <div className="rounded-xl border border-amber-200/80 bg-amber-50/45 px-3 py-2">
-            <span className="block text-[10px] font-bold uppercase tracking-wide text-amber-800">
-              Cobrado Real
-            </span>
-            <span className="mt-0.5 block text-sm font-extrabold text-slate-900 sm:text-base">
-              {formatBs(boxSummary.ingresoCobradoReal)}
-            </span>
-            <span className="block text-[10px] text-amber-900/80">
-              Recup. {formatPct(boxSummary.porcentajeRecuperacionReal)}
-              {boxSummary.porCobrarCalle > 0
-                ? ` • Calle: ${formatBsCompact(boxSummary.porCobrarCalle)}`
-                : ''}
+            <span className="block text-[10px] text-slate-500">
+              P. Final: {formatBsCompact(boxSummary.proyeccionPrecioFinal)} • ROI{' '}
+              {formatPct(boxSummary.roiProyectadoPct)}
             </span>
           </div>
         </div>
@@ -1056,7 +1230,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Status + Inline Partial/Seña */}
+                    {/* Status + Inline Buyer + Inline Partial/Seña */}
                     <div className="mt-2.5 space-y-1.5">
                       {p.ventaId ? (
                         <div className="space-y-1">
@@ -1068,35 +1242,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                             <span>{p.estado}</span>
                             <span className="font-mono text-[11px]">{p.ventaId}</span>
                           </button>
-                          {salesMap.get(p.ventaId)?.cliente && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingProduct(p);
-                                setModalOpen(true);
-                              }}
-                              className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-800 hover:bg-indigo-100"
-                              title="Clic para corregir comprador"
-                            >
-                              Cliente: {salesMap.get(p.ventaId)?.cliente}
-                            </button>
-                          )}
+                          {renderInlineBuyerControl(p, true)}
                         </div>
                       ) : (
                         <>
-                          {p.compradorNombre && p.estado !== 'Disponible' && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingProduct(p);
-                                setModalOpen(true);
-                              }}
-                              className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-800 hover:bg-indigo-100"
-                              title="Clic para corregir comprador"
-                            >
-                              Cliente: {p.compradorNombre}
-                            </button>
-                          )}
                           <select
                             value={p.estado}
                             onChange={(e) => {
@@ -1129,6 +1278,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                               </option>
                             ))}
                           </select>
+                          {renderInlineBuyerControl(p, true)}
 
                           {p.estado === 'Entregado (Pago Parcial)' && (
                             <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-orange-200 bg-orange-50/70 px-2.5 py-1.5 text-[11px]">
@@ -1298,7 +1448,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           )}
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="mac-glass overflow-hidden rounded-2xl">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1280px] border-collapse text-left text-xs">
             <thead>
@@ -1648,19 +1798,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                               <span>{p.estado}</span>
                               <span className="font-mono text-[10px] opacity-80">({p.ventaId})</span>
                             </button>
-                            {salesMap.get(p.ventaId)?.cliente && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingProduct(p);
-                                  setModalOpen(true);
-                                }}
-                                title="Clic para editar o corregir comprador"
-                                className="inline-flex w-fit items-center gap-1 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 hover:bg-indigo-100"
-                              >
-                                Cliente: {salesMap.get(p.ventaId)?.cliente}
-                              </button>
-                            )}
+                            {renderInlineBuyerControl(p)}
                             {p.estado === 'Reservado' && (
                               <span
                                 className={`inline-flex w-fit items-center rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
@@ -1677,19 +1815,6 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                           </div>
                         ) : (
                           <div className="space-y-1">
-                            {p.compradorNombre && p.estado !== 'Disponible' && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingProduct(p);
-                                  setModalOpen(true);
-                                }}
-                                title="Clic para editar o corregir comprador"
-                                className="inline-flex w-fit items-center gap-1 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 hover:bg-indigo-100"
-                              >
-                                Cliente: {p.compradorNombre}
-                              </button>
-                            )}
                             <select
                               value={p.estado}
                               onChange={(e) => {
@@ -1722,6 +1847,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                                 </option>
                               ))}
                             </select>
+                            {renderInlineBuyerControl(p)}
 
                             {/* Inline payment + auto-today calendar date for Entregado (Pago Parcial) */}
                             {p.estado === 'Entregado (Pago Parcial)' && (

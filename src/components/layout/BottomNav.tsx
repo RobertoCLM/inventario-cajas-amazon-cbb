@@ -29,7 +29,7 @@ export const BottomNav: React.FC = () => {
   return (
     <nav
       aria-label="Navegación principal móvil"
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/90 bg-white/95 backdrop-blur-md shadow-[0_-4px_20px_-6px_rgba(15,23,42,0.08)] lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-white/80 bg-white/80 shadow-[0_-8px_30px_rgba(15,23,42,0.06)] backdrop-blur-2xl lg:hidden"
       style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
       <div className="mx-auto grid max-w-lg grid-cols-6 px-1.5 py-1.5">

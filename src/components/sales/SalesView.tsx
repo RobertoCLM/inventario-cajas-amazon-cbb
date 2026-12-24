@@ -490,7 +490,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center">
+      <div className="mac-glass flex flex-col justify-between gap-3 rounded-2xl p-5 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-lg font-extrabold text-slate-900">
             Ventas, Combos y Lotes para Clientes (Cobros Parciales)
@@ -554,7 +554,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
 
       {/* KPI Strip — compact 3-col on mobile so sales appear above the fold */}
       <div className="grid grid-cols-3 gap-2 sm:gap-4">
-        <div className="rounded-2xl border border-slate-200 bg-white p-2.5 shadow-sm sm:p-4">
+        <div className="mac-glass rounded-2xl p-2.5 sm:p-4">
           <div className="flex items-center justify-between text-[10px] font-semibold uppercase text-slate-500 sm:text-xs">
             <span className="truncate">Total Ventas</span>
             <ShoppingBag className="hidden h-4 w-4 shrink-0 text-brand-600 sm:block" />
@@ -568,7 +568,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
           </p>
         </div>
 
-        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-2.5 shadow-sm sm:p-4">
+        <div className="mac-glass rounded-2xl border-emerald-200/80 bg-emerald-50/45 p-2.5 sm:p-4">
           <div className="flex items-center justify-between text-[10px] font-semibold uppercase text-emerald-700 sm:text-xs">
             <span className="truncate">Cobrado</span>
             <Wallet className="hidden h-4 w-4 shrink-0 text-emerald-600 sm:block" />
@@ -582,7 +582,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
           </p>
         </div>
 
-        <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-2.5 shadow-sm sm:p-4">
+        <div className="mac-glass rounded-2xl border-amber-200/80 bg-amber-50/45 p-2.5 sm:p-4">
           <div className="flex items-center justify-between text-[10px] font-semibold uppercase text-amber-800 sm:text-xs">
             <span className="truncate">Por Cobrar</span>
             <Coins className="hidden h-4 w-4 shrink-0 text-amber-600 sm:block" />
@@ -1224,7 +1224,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
       )}
 
       {/* Sales Cards (Mobile) & Compact Table (Desktop) */}
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="mac-glass overflow-hidden rounded-2xl">
         {filteredSales.length === 0 ? (
           <div className="px-6 py-14 text-center">
             <ShoppingBag className="mx-auto h-10 w-10 text-slate-300" />

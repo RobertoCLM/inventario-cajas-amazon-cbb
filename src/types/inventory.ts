@@ -215,6 +215,10 @@ export interface BoxSummaryKPIs {
   porCobrarCalle: number;
   /** Total comprometido en ventas (cobrado + por cobrar) */
   totalComprometidoVentas: number;
+  /** Utilidad neta comparada con el precio real VENDIDO = totalComprometidoVentas - Costo Base */
+  utilidadNetaVendida: number;
+  /** ROI real sobre el total vendido (cobrado + por cobrar) */
+  roiVendidoPct: number;
   /** % de recuperación real de la caja = (Cobrado Real / Costo Base) * 100 */
   porcentajeRecuperacionReal: number;
   /** Utilidad neta real sobre dinero ya en mano = Cobrado Real - Costo Base */

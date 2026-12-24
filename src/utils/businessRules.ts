@@ -483,6 +483,11 @@ export function computeBoxSummary(
   const roiProyectadoPct =
     costoBaseCaja > 0 ? round2((utilidadNetaProyectada / costoBaseCaja) * 100) : 0;
 
+  const totalComprometidoVentas = round2(ingresoCobradoReal + porCobrarCalle);
+  const utilidadNetaVendida = round2(totalComprometidoVentas - costoBaseCaja);
+  const roiVendidoPct =
+    costoBaseCaja > 0 ? round2((utilidadNetaVendida / costoBaseCaja) * 100) : 0;
+
   const porcentajeRecuperacionReal =
     costoBaseCaja > 0 ? round2((ingresoCobradoReal / costoBaseCaja) * 100) : 0;
   const utilidadRealEnMano = round2(ingresoCobradoReal - costoBaseCaja);
@@ -511,7 +516,9 @@ export function computeBoxSummary(
     roiProyectadoPct,
     ingresoCobradoReal,
     porCobrarCalle,
-    totalComprometidoVentas: round2(ingresoCobradoReal + porCobrarCalle),
+    totalComprometidoVentas,
+    utilidadNetaVendida,
+    roiVendidoPct,
     porcentajeRecuperacionReal,
     utilidadRealEnMano,
     conteoPorEstado,
