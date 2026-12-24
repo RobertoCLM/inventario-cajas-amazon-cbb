@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
+  Boxes,
   CalendarClock,
   CheckCircle2,
   Coins,
@@ -47,6 +48,31 @@ const STATUS_BADGE_COLORS: Record<ProductStatus, string> = {
 export const DashboardView: React.FC = () => {
   const { state, selectedBoxId, setActiveTab, setSelectedBoxId, toggleSaleDelivered } = useInventory();
   const [quickPaySale, setQuickPaySale] = useState<Sale | null>(null);
+  // Inicio always opens showing ALL boxes by default (never stuck on a single box from Inventario)
+  const [dashboardBoxId, setDashboardBoxId] = useState<string | 'ALL'>('ALL');
+  const prevGlobalBoxRef = useRef<string | 'ALL'>('ALL');
+
+  useEffect(() => {
+    if (selectedBoxId !== 'ALL') {
+      prevGlobalBoxRef.current = 'ALL';
+      setSelectedBoxId('ALL');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // If the user explicitly changes the TopBar box selector while on Inicio, sync it
+  useEffect(() => {
+    if (prevGlobalBoxRef.current !== selectedBoxId) {
+      prevGlobalBoxRef.current = selectedBoxId;
+      setDashboardBoxId(selectedBoxId);
+    }
+  }, [selectedBoxId]);
+
+  const handleSelectDashboardBox = (id: string | 'ALL') => {
+    setDashboardBoxId(id);
+    prevGlobalBoxRef.current = id;
+    setSelectedBoxId(id);
+  };
 
   // Collections & Deliveries Agenda ("Hoy toca cobrar...")
   const agendaItems = useMemo(() => {
@@ -55,9 +81,9 @@ export const DashboardView: React.FC = () => {
 
     const pendingSales = state.sales.filter((s) => {
       if (s.saldoPendiente <= 0) return false;
-      if (selectedBoxId !== 'ALL') {
-        const inItems = s.items.some((i) => i.boxId === selectedBoxId);
-        const inLote = s.items.length === 0 && s.boxId === selectedBoxId;
+      if (dashboardBoxId !== 'ALL') {
+        const inItems = s.items.some((i) => i.boxId === dashboardBoxId);
+        const inLote = s.items.length === 0 && s.boxId === dashboardBoxId;
         if (!inItems && !inLote) return false;
       }
       return true;
@@ -77,22 +103,30 @@ export const DashboardView: React.FC = () => {
         const order = { overdue: 0, today: 1, upcoming: 2, reserved: 3, open: 4 };
         return order[a.urgency] - order[b.urgency];
       });
-  }, [selectedBoxId, state.sales]);
+  }, [dashboardBoxId, state.sales]);
 
   const kpi = useMemo(
-    () => computeBoxSummary(state.boxes, state.products, state.sales, selectedBoxId),
-    [selectedBoxId, state.boxes, state.products, state.sales]
+    () => computeBoxSummary(state.boxes, state.products, state.sales, dashboardBoxId),
+    [dashboardBoxId, state.boxes, state.products, state.sales]
   );
 
-  // Projections comparison data
+  const itemCountByBox = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of state.products) {
+      map.set(p.boxId, (map.get(p.boxId) ?? 0) + 1);
+    }
+    return map;
+  }, [state.products]);
+
+  // Projections comparison data (soft pastel palette)
   const projectionChartData = useMemo(
     () => [
-      { name: 'Costo Base', monto: kpi.costoBaseCaja, fill: '#64748b' },
-      { name: 'Venta Rápida', monto: kpi.proyeccionVentaRapida, fill: '#0ea5e9' },
-      { name: 'Publicado Face', monto: kpi.proyeccionFace, fill: '#6366f1' },
-      { name: 'Precio Final', monto: kpi.proyeccionPrecioFinal, fill: '#2563eb' },
-      { name: 'Cobrado Real', monto: kpi.ingresoCobradoReal, fill: '#10b981' },
-      { name: 'Por Cobrar', monto: kpi.porCobrarCalle, fill: '#f59e0b' },
+      { name: 'Costo Base', monto: kpi.costoBaseCaja, fill: '#94a3b8' },
+      { name: 'Venta Rápida', monto: kpi.proyeccionVentaRapida, fill: '#7dd3fc' },
+      { name: 'Publicado Face', monto: kpi.proyeccionFace, fill: '#a5b4fc' },
+      { name: 'Precio Final', monto: kpi.proyeccionPrecioFinal, fill: '#60a5fa' },
+      { name: 'Cobrado Real', monto: kpi.ingresoCobradoReal, fill: '#6ee7b7' },
+      { name: 'Por Cobrar', monto: kpi.porCobrarCalle, fill: '#fcd34d' },
     ],
     [kpi]
   );
@@ -100,9 +134,9 @@ export const DashboardView: React.FC = () => {
   // Category comparative breakdown
   const categoryChartData = useMemo(() => {
     const targetBoxIds =
-      selectedBoxId === 'ALL'
+      dashboardBoxId === 'ALL'
         ? new Set(state.boxes.map((b) => b.id))
-        : new Set([selectedBoxId]);
+        : new Set([dashboardBoxId]);
     const filteredProducts = state.products.filter((p) => targetBoxIds.has(p.boxId));
     const boxMap = new Map(state.boxes.map((b) => [b.id, b]));
     const salesMap = new Map(state.sales.map((s) => [s.id, s]));
@@ -143,7 +177,7 @@ export const DashboardView: React.FC = () => {
     }
 
     return Array.from(catMap.values()).sort((a, b) => b.proyeccionFinal - a.proyeccionFinal);
-  }, [selectedBoxId, state.boxes, state.products, state.sales]);
+  }, [dashboardBoxId, state.boxes, state.products, state.sales]);
 
   // Multi-box comparative data (CAJA-01, CAJA-02-11, CAJA-03-12, etc.)
   const boxComparisonData = useMemo(() => {
@@ -169,46 +203,103 @@ export const DashboardView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header Banner */}
-      <div className="flex flex-col justify-between gap-4 rounded-2xl bg-gradient-to-r from-slate-900 via-slate-800 to-brand-900 p-6 text-white shadow-lg sm:flex-row sm:items-center">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="rounded-full bg-amber-400/20 px-2.5 py-0.5 text-xs font-bold text-amber-300 ring-1 ring-amber-400/30">
-              {kpi.boxCodigo}
-            </span>
-            <span className="text-xs text-slate-300">Cochabamba, Bolivia • Moneda: Bs</span>
-          </div>
-          <h1 className="mt-2 text-2xl font-extrabold tracking-tight">{kpi.boxNombre}</h1>
-          <p className="mt-1 text-sm text-slate-300">
-            Utilidad Neta Proyectada = Precio Final ({formatBsCompact(kpi.proyeccionPrecioFinal)}) − Costo Base ({formatBsCompact(kpi.costoBaseCaja)}) ={' '}
-            <span className="font-bold text-emerald-300">
-              {formatBsCompact(kpi.utilidadNetaProyectada)} (ROI {formatPct(kpi.roiProyectadoPct)})
-            </span>
-          </p>
-        </div>
+      {/* Minimalist Pastel Header Banner with Direct Box Selector */}
+      <div className="rounded-3xl border border-slate-200/80 bg-gradient-to-br from-sky-50/90 via-white to-violet-50/70 p-5 shadow-sm sm:p-6">
+        <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100/80 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200/70">
+                <Boxes className="h-3 w-3" />
+                {kpi.boxCodigo}
+              </span>
+              <span className="text-xs font-medium text-slate-400">
+                Cochabamba, Bolivia • Bs
+              </span>
+            </div>
 
-        <div className="min-w-[230px] rounded-xl bg-white/10 p-4 backdrop-blur-sm ring-1 ring-white/15">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-200">
-            <span>Recuperación Real de Caja</span>
-            <span className={`font-bold ${isCapitalRecovered ? 'text-emerald-300' : 'text-amber-300'}`}>
-              {formatPct(kpi.porcentajeRecuperacionReal)}
-            </span>
+            <h1 className="mt-2 text-xl font-extrabold tracking-tight text-slate-800 sm:text-2xl">
+              {kpi.boxNombre}
+            </h1>
+
+            <p className="mt-1 text-xs leading-relaxed text-slate-500 sm:text-sm">
+              Utilidad Proyectada:{' '}
+              <span className="font-semibold text-slate-700">
+                {formatBsCompact(kpi.proyeccionPrecioFinal)}
+              </span>{' '}
+              − Costo{' '}
+              <span className="font-semibold text-slate-700">
+                {formatBsCompact(kpi.costoBaseCaja)}
+              </span>{' '}
+              ={' '}
+              <span className="inline-flex items-center rounded-md bg-emerald-50 px-1.5 py-0.5 font-bold text-emerald-700 ring-1 ring-emerald-200/70">
+                {formatBsCompact(kpi.utilidadNetaProyectada)} (ROI {formatPct(kpi.roiProyectadoPct)})
+              </span>
+            </p>
+
+            {/* Minimalist Pastel Box Selector inside Inicio */}
+            <div className="mt-4 flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleSelectDashboardBox('ALL')}
+                className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                  dashboardBoxId === 'ALL'
+                    ? 'border-sky-300 bg-sky-100/90 text-sky-900 shadow-xs'
+                    : 'border-slate-200/80 bg-white/80 text-slate-600 hover:border-slate-300 hover:bg-white'
+                }`}
+              >
+                Todas las cajas ({state.boxes.length})
+              </button>
+              {state.boxes.map((box) => {
+                const active = dashboardBoxId === box.id;
+                const count = itemCountByBox.get(box.id) ?? 0;
+                return (
+                  <button
+                    key={box.id}
+                    type="button"
+                    onClick={() => handleSelectDashboardBox(box.id)}
+                    className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                      active
+                        ? 'border-violet-300 bg-violet-100/90 text-violet-900 shadow-xs'
+                        : 'border-slate-200/80 bg-white/80 text-slate-600 hover:border-slate-300 hover:bg-white'
+                    }`}
+                  >
+                    {box.codigo}{' '}
+                    <span className="text-[10px] opacity-70">({count})</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-slate-950/60">
-            <div
-              className={`h-full rounded-full transition-all duration-500 ${
-                isCapitalRecovered
-                  ? 'bg-gradient-to-r from-emerald-400 to-teal-300'
-                  : 'bg-gradient-to-r from-amber-400 to-brand-400'
-              }`}
-              style={{ width: `${recoveryBarPct}%` }}
-            />
+
+          <div className="min-w-[240px] rounded-2xl border border-slate-200/70 bg-white/85 p-4 shadow-xs backdrop-blur-sm">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+              <span>Recuperación Real</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs font-extrabold ${
+                  isCapitalRecovered
+                    ? 'bg-emerald-50 text-emerald-700'
+                    : 'bg-amber-50 text-amber-700'
+                }`}
+              >
+                {formatPct(kpi.porcentajeRecuperacionReal)}
+              </span>
+            </div>
+            <div className="mt-2.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+              <div
+                className={`h-full rounded-full transition-all duration-500 ${
+                  isCapitalRecovered
+                    ? 'bg-gradient-to-r from-emerald-300 to-teal-400'
+                    : 'bg-gradient-to-r from-sky-300 via-indigo-300 to-violet-300'
+                }`}
+                style={{ width: `${recoveryBarPct}%` }}
+              />
+            </div>
+            <p className="mt-2.5 text-[11px] text-slate-500">
+              {isCapitalRecovered
+                ? `¡Capital recuperado! Ganancia real en mano: ${formatBsCompact(kpi.utilidadRealEnMano)}`
+                : `Faltan ${formatBsCompact(Math.max(0, kpi.costoBaseCaja - kpi.ingresoCobradoReal))} para punto de equilibrio`}
+            </p>
           </div>
-          <p className="mt-2 text-[11px] text-slate-300">
-            {isCapitalRecovered
-              ? `¡Capital recuperado! Ganancia real en mano: ${formatBsCompact(kpi.utilidadRealEnMano)}`
-              : `Faltan ${formatBsCompact(Math.max(0, kpi.costoBaseCaja - kpi.ingresoCobradoReal))} para punto de equilibrio`}
-          </p>
         </div>
       </div>
 
@@ -563,11 +654,11 @@ export const DashboardView: React.FC = () => {
                   }}
                 />
                 <Legend wrapperStyle={{ fontSize: '12px' }} />
-                <Bar dataKey="costoBase" name="Costo Base" fill="#64748b" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="ventaRapida" name="Venta Rápida" fill="#38bdf8" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="face" name="Publicado Face" fill="#818cf8" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="precioFinal" name="Precio Final" fill="#2563eb" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="cobradoReal" name="Cobrado Real" fill="#10b981" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="costoBase" name="Costo Base" fill="#94a3b8" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="ventaRapida" name="Venta Rápida" fill="#7dd3fc" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="face" name="Publicado Face" fill="#a5b4fc" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="precioFinal" name="Precio Final" fill="#60a5fa" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="cobradoReal" name="Cobrado Real" fill="#6ee7b7" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -585,9 +676,9 @@ export const DashboardView: React.FC = () => {
               Proyección Precio Final vs. Ingreso Cobrado Real por categoría ({kpi.boxCodigo})
             </p>
           </div>
-          {selectedBoxId !== 'ALL' && (
+          {dashboardBoxId !== 'ALL' && (
             <button
-              onClick={() => setSelectedBoxId('ALL')}
+              onClick={() => handleSelectDashboardBox('ALL')}
               className="self-start rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
             >
               Ver consolidado todas las cajas
@@ -629,8 +720,8 @@ export const DashboardView: React.FC = () => {
                     contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0' }}
                   />
                   <Legend wrapperStyle={{ fontSize: '12px' }} />
-                  <Bar dataKey="proyeccionFinal" name="Proyección Final (Bs)" fill="#3b82f6" radius={[0, 4, 4, 0]} />
-                  <Bar dataKey="cobradoReal" name="Cobrado Real (Bs)" fill="#10b981" radius={[0, 4, 4, 0]} />
+                  <Bar dataKey="proyeccionFinal" name="Proyección Final (Bs)" fill="#93c5fd" radius={[0, 4, 4, 0]} />
+                  <Bar dataKey="cobradoReal" name="Cobrado Real (Bs)" fill="#6ee7b7" radius={[0, 4, 4, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>

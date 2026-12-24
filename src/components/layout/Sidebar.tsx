@@ -37,7 +37,7 @@ const NAV_ITEMS: Array<{
   },
   {
     id: 'boxes',
-    label: 'Comparativo Cajas',
+    label: 'Cajas',
     subtitle: 'CAJA-01 / 02-11 / 03-12',
     icon: BarChart3,
   },
