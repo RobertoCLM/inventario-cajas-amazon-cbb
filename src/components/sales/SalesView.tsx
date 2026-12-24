@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Boxes,
   Calendar,
@@ -80,6 +80,8 @@ function buildWhatsAppReminderUrl(sale: Sale): string {
   return `https://wa.me/${phonePrefix}?text=${encodeURIComponent(msg)}`;
 }
 
+const SALES_VIEW_MEM_KEY = 'amazon_cbb_sales_view_v1';
+
 export const SalesView: React.FC<SalesViewProps> = ({
   onOpenNewSale,
   onOpenHandwrittenSales,
@@ -93,10 +95,46 @@ export const SalesView: React.FC<SalesViewProps> = ({
     deleteSale,
   } = useInventory();
 
-  const [subTab, setSubTab] = useState<'operaciones' | 'clientes' | 'arqueo'>('operaciones');
+  const [subTab, setSubTab] = useState<'operaciones' | 'clientes' | 'arqueo'>(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(SALES_VIEW_MEM_KEY) || '{}') as {
+        subTab?: string;
+      };
+      if (
+        saved.subTab === 'operaciones' ||
+        saved.subTab === 'clientes' ||
+        saved.subTab === 'arqueo'
+      ) {
+        return saved.subTab;
+      }
+    } catch {
+      // ignore
+    }
+    return 'operaciones';
+  });
   const [paymentFilter, setPaymentFilter] = useState<'ALL' | SalePaymentStatus>('ALL');
   const [clientFilter, setClientFilter] = useState<string | null>(null);
-  const [expandedSaleId, setExpandedSaleId] = useState<string | null>(null);
+  const [expandedSaleId, setExpandedSaleId] = useState<string | null>(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(SALES_VIEW_MEM_KEY) || '{}') as {
+        expandedSaleId?: string | null;
+      };
+      return saved.expandedSaleId ?? null;
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        SALES_VIEW_MEM_KEY,
+        JSON.stringify({ subTab, expandedSaleId })
+      );
+    } catch {
+      // ignore
+    }
+  }, [expandedSaleId, subTab]);
   const [paymentTargetSale, setPaymentTargetSale] = useState<Sale | null>(null);
   const [editingSale, setEditingSale] = useState<Sale | null>(null);
   const [receiptSale, setReceiptSale] = useState<Sale | null>(null);

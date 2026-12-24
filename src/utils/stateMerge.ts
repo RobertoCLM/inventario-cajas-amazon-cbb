@@ -14,11 +14,19 @@ function mergeExpenses(local: BoxExpense[] = [], remote: BoxExpense[] = []): Box
   return Array.from(map.values()).sort((a, b) => a.fecha.localeCompare(b.fecha));
 }
 
-function mergeAbonos(local: PaymentRecord[], remote: PaymentRecord[]): PaymentRecord[] {
+function mergeAbonos(
+  local: PaymentRecord[],
+  remote: PaymentRecord[],
+  deletedPayments: Set<string>
+): PaymentRecord[] {
   const map = new Map<string, PaymentRecord>();
-  // Union of all payment records by ID so concurrent payments from User 1 & User 2 are never lost
-  for (const a of remote) map.set(a.id, a);
-  for (const a of local) map.set(a.id, a);
+  // Union of all non-deleted payment records by ID so concurrent payments from User 1 & User 2 are never lost
+  for (const a of remote) {
+    if (!deletedPayments.has(a.id)) map.set(a.id, a);
+  }
+  for (const a of local) {
+    if (!deletedPayments.has(a.id)) map.set(a.id, a);
+  }
   return Array.from(map.values()).sort((a, b) => a.fecha.localeCompare(b.fecha));
 }
 
@@ -27,6 +35,7 @@ function mergeDeleted(a?: DeletedRegistry, b?: DeletedRegistry): DeletedRegistry
     boxes: Array.from(new Set([...(a?.boxes ?? []), ...(b?.boxes ?? [])])).slice(-200),
     products: Array.from(new Set([...(a?.products ?? []), ...(b?.products ?? [])])).slice(-500),
     sales: Array.from(new Set([...(a?.sales ?? []), ...(b?.sales ?? [])])).slice(-300),
+    payments: Array.from(new Set([...(a?.payments ?? []), ...(b?.payments ?? [])])).slice(-400),
   };
 }
 
@@ -38,13 +47,24 @@ function mergeDeleted(a?: DeletedRegistry, b?: DeletedRegistry): DeletedRegistry
 export function mergeAppStates(
   local: AppState,
   remote: AppState
-): { merged: AppState; hadRemoteChanges: boolean } {
+): { merged: AppState; hadRemoteChanges: boolean; localAheadOfRemote: boolean } {
   const deleted = mergeDeleted(local.deletedIds, remote.deletedIds);
   const delBoxes = new Set(deleted.boxes);
   const delProducts = new Set(deleted.products);
   const delSales = new Set(deleted.sales);
+  const delPayments = new Set(deleted.payments ?? []);
 
   let hadRemoteChanges = false;
+  let localAheadOfRemote = false;
+
+  // Check if local deleted items that still exist in remote
+  if (
+    (remote.sales ?? []).some((rs) => delSales.has(rs.id)) ||
+    (remote.products ?? []).some((rp) => delProducts.has(rp.id)) ||
+    (remote.boxes ?? []).some((rb) => delBoxes.has(rb.id))
+  ) {
+    localAheadOfRemote = true;
+  }
 
   // 1. Merge Boxes by ID
   const boxMap = new Map<string, Box>();
@@ -108,18 +128,24 @@ export function mergeAppStates(
     if (delSales.has(ls.id)) continue;
     const existing = saleMap.get(ls.id);
     if (!existing) {
+      localAheadOfRemote = true;
       saleMap.set(ls.id, ls);
     } else {
+      const localNewer = ts(ls.updatedAt) > ts(existing.updatedAt);
       const remoteNewer = ts(existing.updatedAt) > ts(ls.updatedAt);
       if (remoteNewer || existing.abonos.length > ls.abonos.length) {
         hadRemoteChanges = true;
       }
+      if (localNewer || ls.abonos.length > existing.abonos.length) {
+        localAheadOfRemote = true;
+      }
       const winner = remoteNewer ? existing : ls;
-      // Preserve abonos union only if neither side explicitly deleted an abono from the winner
-      const combinedAbonos =
-        remoteNewer
-          ? mergeAbonos(existing.abonos, ls.abonos)
-          : mergeAbonos(ls.abonos, existing.abonos);
+      const combinedAbonos = remoteNewer
+        ? mergeAbonos(existing.abonos, ls.abonos, delPayments)
+        : mergeAbonos(ls.abonos, existing.abonos, delPayments);
+      if (combinedAbonos.length !== existing.abonos.length) {
+        localAheadOfRemote = true;
+      }
       saleMap.set(
         ls.id,
         recalculateSale({
@@ -159,5 +185,23 @@ export function mergeAppStates(
     },
   };
 
-  return { merged, hadRemoteChanges };
+  // Also detect if local has products or boxes newer/missing in remote
+  for (const lp of local.products ?? []) {
+    if (delProducts.has(lp.id)) continue;
+    const rp = (remote.products ?? []).find((x) => x.id === lp.id);
+    if (!rp || ts(lp.updatedAt) > ts(rp.updatedAt)) {
+      localAheadOfRemote = true;
+      break;
+    }
+  }
+  for (const lb of local.boxes ?? []) {
+    if (delBoxes.has(lb.id)) continue;
+    const rb = (remote.boxes ?? []).find((x) => x.id === lb.id);
+    if (!rb || ts(lb.updatedAt) > ts(rb.updatedAt)) {
+      localAheadOfRemote = true;
+      break;
+    }
+  }
+
+  return { merged, hadRemoteChanges, localAheadOfRemote };
 }

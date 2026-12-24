@@ -120,6 +120,7 @@ export interface DeletedRegistry {
   boxes: string[];
   products: string[];
   sales: string[];
+  payments?: string[];
 }
 
 export interface AuditEntry {
