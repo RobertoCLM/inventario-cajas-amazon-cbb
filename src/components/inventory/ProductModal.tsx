@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Camera, Loader2, Sparkles, Trash2, Unlink, UserCheck, X } from 'lucide-react';
+import { ArrowRightLeft, Camera, Loader2, Minus, Plus, Sparkles, Trash2, Unlink, UserCheck, X } from 'lucide-react';
 import { Product, ProductStatus, RotationTier } from '../../types/inventory';
 import { useInventory } from '../../context/InventoryContext';
 import {
@@ -31,6 +31,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
     photos,
     uploadProductPhoto,
     removeProductPhoto,
+    moveProductsToBox,
     unlinkProductFromSale,
     saveProductWithSaleSync,
     setActiveTab,
@@ -243,14 +244,19 @@ export const ProductModal: React.FC<ProductModalProps> = ({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nombre.trim()) return;
 
+    const isMovingBox = Boolean(editingProduct && boxId !== editingProduct.boxId);
+
     const product: Product = {
       id: editingProduct?.id ?? createId('prod'),
-      boxId,
-      codigo: codigo.trim() || createId('SKU'),
+      boxId: isMovingBox && editingProduct ? editingProduct.boxId : boxId,
+      codigo:
+        isMovingBox && editingProduct
+          ? editingProduct.codigo
+          : codigo.trim() || createId('SKU'),
       fotoKey,
       fotoNombre,
       nombre: nombre.trim(),
@@ -303,6 +309,15 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       targetSaleId: targetSaleId || undefined,
       moveSingleItemFromCombo,
     });
+
+    // If box changed while editing, migrate code, photo, and linked sale references cleanly
+    if (isMovingBox && editingProduct) {
+      await moveProductsToBox([editingProduct.id], boxId, {
+        explicitCodeByProductId: codigo.trim()
+          ? { [editingProduct.id]: codigo.trim() }
+          : undefined,
+      });
+    }
     onClose();
   };
 
@@ -401,7 +416,43 @@ export const ProductModal: React.FC<ProductModalProps> = ({
               <label className="mb-1 block text-xs font-semibold text-slate-700">Caja / Lote</label>
               <select
                 value={boxId}
-                onChange={(e) => setBoxId(e.target.value)}
+                onChange={(e) => {
+                  const nextBoxId = e.target.value;
+                  setBoxId(nextBoxId);
+                  if (editingProduct && nextBoxId !== editingProduct.boxId) {
+                    const targetBox = state.boxes.find((b) => b.id === nextBoxId);
+                    const targetProds = state.products.filter((p) => p.boxId === nextBoxId);
+                    let prefix = '';
+                    for (const ep of targetProds) {
+                      const m = ep.codigo.trim().match(/^([A-Z]+\d+)-/i);
+                      if (m) {
+                        prefix = m[1].toUpperCase();
+                        break;
+                      }
+                    }
+                    if (!prefix) {
+                      const bm = (targetBox?.codigo ?? '').match(/^CAJA-(\d{1,2})/i);
+                      prefix = bm
+                        ? `C${bm[1].padStart(2, '0')}`
+                        : (targetBox?.codigo ?? 'C01')
+                            .replace(/^CAJA-/i, 'C')
+                            .replace(/[^A-Z0-9]/gi, '')
+                            .slice(0, 4)
+                            .toUpperCase();
+                    }
+                    let maxSeq = 0;
+                    const re = new RegExp(`^${prefix}-(\\d+)$`, 'i');
+                    for (const ep of targetProds) {
+                      const m = ep.codigo.trim().match(re);
+                      if (m) maxSeq = Math.max(maxSeq, parseInt(m[1], 10));
+                    }
+                    if (codigo === editingProduct.codigo) {
+                      setCodigo(`${prefix}-${String(maxSeq + 1).padStart(3, '0')}`);
+                    }
+                  } else if (editingProduct && nextBoxId === editingProduct.boxId) {
+                    setCodigo(editingProduct.codigo);
+                  }
+                }}
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none"
               >
                 {state.boxes.map((b) => (
@@ -410,6 +461,16 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                   </option>
                 ))}
               </select>
+              {editingProduct && boxId !== editingProduct.boxId && (
+                <p className="mt-1 flex items-start gap-1 text-[10px] font-semibold text-indigo-700">
+                  <ArrowRightLeft className="mt-0.5 h-3 w-3 shrink-0" />
+                  <span>
+                    Al guardar se mudará de{' '}
+                    <strong>{state.boxes.find((b) => b.id === editingProduct.boxId)?.codigo}</strong> a{' '}
+                    <strong>{selectedBox?.codigo}</strong> manteniendo su foto y recalculando costos.
+                  </span>
+                </p>
+              )}
             </div>
 
             <div>
@@ -426,14 +487,33 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">Cantidad</label>
-              <input
-                type="number"
-                min={0}
-                step={1}
-                value={cantidad}
-                onChange={(e) => setCantidad(Number(e.target.value))}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none"
-              />
+              <div className="flex items-center overflow-hidden rounded-xl border border-slate-200 bg-white">
+                <button
+                  type="button"
+                  disabled={cantidad <= 1}
+                  onClick={() => setCantidad((c) => Math.max(1, Math.round(c) - 1))}
+                  aria-label="Restar cantidad"
+                  className="flex h-[38px] w-9 shrink-0 items-center justify-center border-r border-slate-200 bg-slate-50 text-slate-700 transition hover:bg-slate-100 disabled:opacity-40"
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                </button>
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={cantidad}
+                  onChange={(e) => setCantidad(Math.max(1, Math.round(Number(e.target.value) || 1)))}
+                  className="h-[38px] w-full min-w-0 bg-white px-2 text-center text-sm font-bold tabular-nums text-slate-900 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setCantidad((c) => Math.max(1, Math.round(c) + 1))}
+                  aria-label="Sumar cantidad"
+                  className="flex h-[38px] w-9 shrink-0 items-center justify-center border-l border-slate-200 bg-slate-50 text-slate-700 transition hover:bg-slate-100"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           </div>
 

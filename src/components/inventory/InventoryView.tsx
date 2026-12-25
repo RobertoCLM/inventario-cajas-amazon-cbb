@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRightLeft,
   Boxes,
   Camera,
   Check,
@@ -16,6 +17,7 @@ import {
   List,
   Loader2,
   Megaphone,
+  Minus,
   Percent,
   PiggyBank,
   Plus,
@@ -86,6 +88,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     saveProduct,
     saveProductWithSaleSync,
     deleteProduct,
+    moveProductsToBox,
     applyBulkDiscount,
     uploadProductPhoto,
     updateSaleItemPrice,
@@ -125,6 +128,54 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'cards' : 'table'
   );
   const [summaryExpanded, setSummaryExpanded] = useState(true);
+  const [moveModalProductIds, setMoveModalProductIds] = useState<string[] | null>(null);
+  const [moveTargetBoxId, setMoveTargetBoxId] = useState<string>('');
+  const [isMovingBox, setIsMovingBox] = useState(false);
+
+  const updateProductQuantity = (p: Product, nextQty: number) => {
+    if (p.ventaId) return;
+    const safeQty = Math.max(1, Math.round(Number(nextQty) || 1));
+    if (safeQty === p.cantidad) return;
+    const keepPersonalSynced =
+      p.estado === 'Uso Personal' &&
+      p.precioFinal > 0 &&
+      Math.abs(p.precioVendidoReal - round2(p.precioFinal * p.cantidad)) < 0.05;
+    saveProduct({
+      ...p,
+      cantidad: safeQty,
+      ...(keepPersonalSynced
+        ? { precioVendidoReal: round2(p.precioFinal * safeQty) }
+        : {}),
+    });
+  };
+
+  const openMoveModal = (ids: string[]) => {
+    if (ids.length === 0 || state.boxes.length < 2) return;
+    const sourceBoxIds = new Set(
+      state.products.filter((p) => ids.includes(p.id)).map((p) => p.boxId)
+    );
+    const defaultTarget =
+      state.boxes.find((b) => !sourceBoxIds.has(b.id))?.id ??
+      state.boxes[0]?.id ??
+      '';
+    setMoveTargetBoxId(defaultTarget);
+    setMoveModalProductIds(ids);
+  };
+
+  const eligibleSelectedForLoteIds = useMemo(
+    () =>
+      selectedIds.filter((id) => {
+        const p = state.products.find((x) => x.id === id);
+        return (
+          p &&
+          !p.ventaId &&
+          (p.estado === 'Disponible' ||
+            p.estado === 'Entregado (Pago Parcial)' ||
+            p.estado === 'Reservado')
+        );
+      }),
+    [selectedIds, state.products]
+  );
 
   const knownClientOptions = useMemo(() => {
     const map = new Map<string, { nombre: string; telefono: string }>();
@@ -859,16 +910,29 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   <Sparkles className="h-3.5 w-3.5" />
                   Anuncio ({selectedIds.length})
                 </button>
-                <button
-                  onClick={() => {
-                    onStartComboSale(selectedIds);
-                    setSelectedIds([]);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-amber-300"
-                >
-                  <Boxes className="h-3.5 w-3.5" />
-                  Meter a Lote ({selectedIds.length})
-                </button>
+                {state.boxes.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => openMoveModal(selectedIds)}
+                    title="Mudar los productos seleccionados a otra caja"
+                    className="inline-flex items-center gap-1 rounded-lg bg-sky-100 px-2.5 py-1.5 text-xs font-bold text-sky-900 transition hover:bg-sky-200"
+                  >
+                    <ArrowRightLeft className="h-3.5 w-3.5" />
+                    Mudar Caja ({selectedIds.length})
+                  </button>
+                )}
+                {eligibleSelectedForLoteIds.length > 0 && (
+                  <button
+                    onClick={() => {
+                      onStartComboSale(eligibleSelectedForLoteIds);
+                      setSelectedIds([]);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-amber-300"
+                  >
+                    <Boxes className="h-3.5 w-3.5" />
+                    Meter a Lote ({eligibleSelectedForLoteIds.length})
+                  </button>
+                )}
               </>
             ) : unlinkedPartialIds.length > 0 ? (
               <button
@@ -1179,9 +1243,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                               {p.codigo}
                             </span>
                             {box && (
-                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">
+                              <button
+                                type="button"
+                                onClick={() => openMoveModal([p.id])}
+                                title="Clic para mudar este producto a otra caja"
+                                className="inline-flex items-center gap-0.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 transition hover:bg-sky-100 hover:text-sky-800"
+                              >
                                 {box.codigo}
-                              </span>
+                              </button>
                             )}
                             {p.rotacionTier && (
                               <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
@@ -1191,10 +1260,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                           </div>
                           <input
                             type="checkbox"
-                            disabled={!canSelectForLote}
                             checked={isSelected}
                             onChange={() => toggleSelect(p.id)}
-                            className="h-4 w-4 rounded border-slate-300 text-brand-600 disabled:opacity-30"
+                            title="Seleccionar para mudar de caja, generar anuncio o meter en lote"
+                            className="h-4 w-4 rounded border-slate-300 text-brand-600"
                           />
                         </div>
 
@@ -1207,10 +1276,48 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                             {aiSearchResult.reasonById.get(p.id)}
                           </p>
                         )}
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-slate-500">
-                          <span>
-                            {p.categoria} • Cant: {p.cantidad}
-                          </span>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                          <span>{p.categoria}</span>
+                          <div
+                            className="inline-flex items-center overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xs"
+                            title={
+                              p.ventaId
+                                ? `Cantidad vinculada a ${p.ventaId}`
+                                : 'Modificar cantidad de unidades de este producto'
+                            }
+                          >
+                            <button
+                              type="button"
+                              disabled={p.cantidad <= 1 || Boolean(p.ventaId)}
+                              onClick={() => updateProductQuantity(p, p.cantidad - 1)}
+                              aria-label={`Restar cantidad ${p.codigo}`}
+                              className="flex h-6 w-6 items-center justify-center bg-slate-50 text-slate-700 transition hover:bg-slate-100 disabled:opacity-35"
+                            >
+                              <Minus className="h-3 w-3" />
+                            </button>
+                            <input
+                              type="number"
+                              min={1}
+                              step={1}
+                              disabled={Boolean(p.ventaId)}
+                              aria-label={`Cantidad ${p.codigo}`}
+                              value={p.cantidad}
+                              onChange={(e) =>
+                                updateProductQuantity(p, Number(e.target.value) || 1)
+                              }
+                              onFocus={(e) => e.target.select()}
+                              className="h-6 w-8 bg-white text-center text-[11px] font-extrabold tabular-nums text-slate-900 focus:outline-none disabled:opacity-60"
+                            />
+                            <button
+                              type="button"
+                              disabled={Boolean(p.ventaId)}
+                              onClick={() => updateProductQuantity(p, p.cantidad + 1)}
+                              aria-label={`Sumar cantidad ${p.codigo}`}
+                              className="flex h-6 w-6 items-center justify-center bg-slate-50 text-slate-700 transition hover:bg-slate-100 disabled:opacity-35"
+                            >
+                              <Plus className="h-3 w-3" />
+                            </button>
+                          </div>
                           {p.estado === 'Disponible' && (() => {
                             const days = getDaysInStock(box?.fechaCompra);
                             if (days >= 60) {
@@ -1579,6 +1686,17 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                             <span>Vender</span>
                           </button>
                         )}
+                        {state.boxes.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => openMoveModal([p.id])}
+                            className="px-2 py-1.5 text-sky-700 hover:bg-sky-50"
+                            title="Mudar a otra caja"
+                            aria-label={`Mudar ${p.codigo} de caja`}
+                          >
+                            <ArrowRightLeft className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -1687,15 +1805,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       <td className="px-3 py-2.5 text-center">
                         <input
                           type="checkbox"
-                          disabled={!canSelectForLote}
                           checked={isSelected}
                           onChange={() => toggleSelect(p.id)}
-                          title={
-                            canSelectForLote
-                              ? 'Seleccionar para meter en un lote / combo de cliente'
-                              : 'Ya vendido al 100%, de uso personal o incluido en un lote activo'
-                          }
-                          className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500 disabled:opacity-30"
+                          title="Seleccionar para mudar de caja, generar anuncio o meter en lote"
+                          className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
                         />
                       </td>
 
@@ -1850,9 +1963,48 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         </span>
                       </td>
 
-                      {/* 6. Cant. */}
-                      <td className="px-2 py-2.5 text-center font-semibold text-slate-800">
-                        {p.cantidad}
+                      {/* 6. Cant. (Inline stepper − [N] +) */}
+                      <td className="px-2 py-2.5 text-center">
+                        <div
+                          className="mx-auto inline-flex items-center overflow-hidden rounded-lg border border-slate-200 bg-white"
+                          title={
+                            p.ventaId
+                              ? `Cantidad vinculada a ${p.ventaId}`
+                              : 'Ajustar cantidad de unidades de este producto'
+                          }
+                        >
+                          <button
+                            type="button"
+                            disabled={p.cantidad <= 1 || Boolean(p.ventaId)}
+                            onClick={() => updateProductQuantity(p, p.cantidad - 1)}
+                            aria-label={`Restar cantidad ${p.codigo}`}
+                            className="flex h-6 w-5 items-center justify-center bg-slate-50 text-slate-700 transition hover:bg-slate-100 disabled:opacity-35"
+                          >
+                            <Minus className="h-2.5 w-2.5" />
+                          </button>
+                          <input
+                            type="number"
+                            min={1}
+                            step={1}
+                            disabled={Boolean(p.ventaId)}
+                            aria-label={`Cantidad ${p.codigo}`}
+                            value={p.cantidad}
+                            onChange={(e) =>
+                              updateProductQuantity(p, Number(e.target.value) || 1)
+                            }
+                            onFocus={(e) => e.target.select()}
+                            className="h-6 w-8 bg-white text-center text-[11px] font-bold tabular-nums text-slate-900 focus:outline-none disabled:opacity-60"
+                          />
+                          <button
+                            type="button"
+                            disabled={Boolean(p.ventaId)}
+                            onClick={() => updateProductQuantity(p, p.cantidad + 1)}
+                            aria-label={`Sumar cantidad ${p.codigo}`}
+                            className="flex h-6 w-5 items-center justify-center bg-slate-50 text-slate-700 transition hover:bg-slate-100 disabled:opacity-35"
+                          >
+                            <Plus className="h-2.5 w-2.5" />
+                          </button>
+                        </div>
                       </td>
 
                       {/* 7. Precio Menor (Click-to-edit inline) */}
@@ -2250,6 +2402,17 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                               <ShoppingBag className="h-4 w-4" />
                             </button>
                           )}
+                          {state.boxes.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => openMoveModal([p.id])}
+                              title="Mudar producto a otra caja"
+                              aria-label={`Mudar ${p.codigo} de caja`}
+                              className="rounded-lg p-1.5 text-sky-600 hover:bg-sky-50"
+                            >
+                              <ArrowRightLeft className="h-4 w-4" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
@@ -2312,6 +2475,133 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         </div>
       </div>
       )}
+
+      {/* Move Product(s) Between Boxes Modal */}
+      {moveModalProductIds && (() => {
+        const targets = state.products.filter((p) => moveModalProductIds.includes(p.id));
+        const sourceBoxIds = new Set(targets.map((p) => p.boxId));
+        const targetBox = state.boxes.find((b) => b.id === moveTargetBoxId);
+        const wouldActuallyMoveCount = targets.filter((p) => p.boxId !== moveTargetBoxId).length;
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+            onClick={() => !isMovingBox && setMoveModalProductIds(null)}
+          >
+            <div
+              className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-100 text-sky-700">
+                    <ArrowRightLeft className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <h2 className="text-sm font-extrabold text-slate-900">
+                      Mudar a otra Caja
+                    </h2>
+                    <p className="text-[11px] text-slate-500">
+                      {targets.length === 1
+                        ? `${targets[0].codigo} — ${targets[0].nombre}`
+                        : `${targets.length} productos seleccionados`}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isMovingBox}
+                  onClick={() => setMoveModalProductIds(null)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3 p-5">
+                <p className="text-xs text-slate-600">
+                  Elige la caja destino. Se actualizarán automáticamente el{' '}
+                  <strong>código secuencial</strong>, la <strong>fotografía</strong> y los{' '}
+                  <strong>costos prorrateados</strong> de ambas cajas.
+                </p>
+
+                <div className="space-y-1.5">
+                  {state.boxes.map((b) => {
+                    const isOnlySource = sourceBoxIds.size === 1 && sourceBoxIds.has(b.id);
+                    const isSelectedTarget = moveTargetBoxId === b.id;
+                    const countInBox = boxCounts.get(b.id) ?? 0;
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        disabled={isOnlySource}
+                        onClick={() => setMoveTargetBoxId(b.id)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                          isOnlySource
+                            ? 'cursor-not-allowed border-slate-100 bg-slate-50 opacity-55'
+                            : isSelectedTarget
+                              ? 'border-sky-500 bg-sky-50/80 ring-1 ring-sky-400'
+                              : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-extrabold text-slate-900">
+                              {b.codigo}
+                            </span>
+                            {isOnlySource && (
+                              <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[9px] font-bold text-slate-600">
+                                Caja actual
+                              </span>
+                            )}
+                          </div>
+                          <p className="truncate text-[11px] text-slate-500">{b.nombre}</p>
+                        </div>
+                        <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-slate-600 ring-1 ring-slate-200">
+                          {countInBox} ítems
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
+                <button
+                  type="button"
+                  disabled={isMovingBox}
+                  onClick={() => setMoveModalProductIds(null)}
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={isMovingBox || !targetBox || wouldActuallyMoveCount === 0}
+                  onClick={async () => {
+                    setIsMovingBox(true);
+                    try {
+                      await moveProductsToBox(moveModalProductIds, moveTargetBoxId);
+                      setSelectedIds([]);
+                      setMoveModalProductIds(null);
+                    } finally {
+                      setIsMovingBox(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isMovingBox ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <ArrowRightLeft className="h-3.5 w-3.5" />
+                  )}
+                  Mudar a {targetBox?.codigo ?? 'caja'}
+                  {wouldActuallyMoveCount > 1 ? ` (${wouldActuallyMoveCount})` : ''}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Product Create/Edit Modal */}
       <ProductModal

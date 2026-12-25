@@ -103,6 +103,11 @@ interface InventoryContextValue {
   // Product actions
   saveProduct: (product: Product) => void;
   deleteProduct: (productId: string) => void;
+  moveProductsToBox: (
+    productIds: string[],
+    targetBoxId: string,
+    options?: { explicitCodeByProductId?: Record<string, string> }
+  ) => Promise<number>;
   applyBulkDiscount: (productIds: string[], discountPercent: number) => void;
   uploadProductPhoto: (
     boxCode: string,
@@ -1125,6 +1130,199 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           },
         };
       });
+    },
+    [pushToast]
+  );
+
+  const moveProductsToBox = useCallback(
+    async (
+      productIds: string[],
+      targetBoxId: string,
+      options?: { explicitCodeByProductId?: Record<string, string> }
+    ): Promise<number> => {
+      const currentState = stateRef.current;
+      const targetBox = currentState.boxes.find((b) => b.id === targetBoxId);
+      if (!targetBox) return 0;
+
+      const idSet = new Set(productIds);
+      const productsToMove = currentState.products.filter(
+        (p) => idSet.has(p.id) && p.boxId !== targetBoxId
+      );
+      if (productsToMove.length === 0) return 0;
+
+      const targetExistingProducts = currentState.products.filter(
+        (p) => p.boxId === targetBoxId
+      );
+
+      // Detect standard code prefix for destination box (e.g. C01, C02, C03, C04)
+      let prefix = '';
+      for (const ep of targetExistingProducts) {
+        const m = ep.codigo.trim().match(/^([A-Z]+\d+)-/i);
+        if (m) {
+          prefix = m[1].toUpperCase();
+          break;
+        }
+      }
+      if (!prefix) {
+        const bm = targetBox.codigo.trim().match(/^CAJA-(\d{1,2})/i);
+        prefix = bm
+          ? `C${bm[1].padStart(2, '0')}`
+          : targetBox.codigo
+              .replace(/^CAJA-/i, 'C')
+              .replace(/[^A-Z0-9]/gi, '')
+              .slice(0, 4)
+              .toUpperCase() || 'C01';
+      }
+
+      const usedCodes = new Set(
+        targetExistingProducts.map((p) => p.codigo.trim().toUpperCase())
+      );
+      let maxSeq = 0;
+      const prefixRe = new RegExp(`^${prefix}-(\\d+)$`, 'i');
+      for (const ep of targetExistingProducts) {
+        const m = ep.codigo.trim().match(prefixRe);
+        if (m) {
+          maxSeq = Math.max(maxSeq, parseInt(m[1], 10));
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      const moveUpdates = new Map<
+        string,
+        {
+          oldCode: string;
+          nextCode: string;
+          nextFotoKey?: string;
+          nextFotoNombre?: string;
+        }
+      >();
+      const oldPhotoKeysToMaybeDelete: string[] = [];
+      const currentPhotos = photosRef.current;
+
+      for (const prod of productsToMove) {
+        const explicit = options?.explicitCodeByProductId?.[prod.id]?.trim().toUpperCase();
+        let nextCode = '';
+        if (explicit && !usedCodes.has(explicit)) {
+          nextCode = explicit;
+          const m = explicit.match(prefixRe);
+          if (m) maxSeq = Math.max(maxSeq, parseInt(m[1], 10));
+        } else {
+          do {
+            maxSeq += 1;
+            nextCode = `${prefix}-${String(maxSeq).padStart(3, '0')}`;
+          } while (usedCodes.has(nextCode.toUpperCase()));
+        }
+        usedCodes.add(nextCode.toUpperCase());
+
+        let nextFotoKey = prod.fotoKey;
+        let nextFotoNombre = prod.fotoNombre;
+
+        if (prod.fotoKey && currentPhotos.has(prod.fotoKey)) {
+          const oldRec = currentPhotos.get(prod.fotoKey)!;
+          const canonicalKey = buildCanonicalPhotoKey(targetBox.codigo, nextCode);
+          const extMatch = (oldRec.fileName || '').match(/\.(webp|jpe?g|png)$/i);
+          const ext = extMatch ? extMatch[1].toLowerCase() : 'webp';
+          const newFileName = `${nextCode}.${ext}`;
+
+          await photoStorage.savePhoto({
+            ...oldRec,
+            key: canonicalKey,
+            boxCode: targetBox.codigo,
+            productCode: nextCode,
+            fileName: newFileName,
+            updatedAt: nowIso,
+          });
+
+          if (oldRec.key !== canonicalKey) {
+            oldPhotoKeysToMaybeDelete.push(oldRec.key);
+          }
+          nextFotoKey = canonicalKey;
+          nextFotoNombre = newFileName;
+        }
+
+        moveUpdates.set(prod.id, {
+          oldCode: prod.codigo,
+          nextCode,
+          nextFotoKey,
+          nextFotoNombre,
+        });
+      }
+
+      // Delete old photo keys only if no remaining unmoved product references them
+      const movedIdSet = new Set(moveUpdates.keys());
+      const remainingPhotoKeys = new Set(
+        currentState.products
+          .filter((p) => !movedIdSet.has(p.id) && p.fotoKey)
+          .map((p) => p.fotoKey!)
+      );
+      for (const oldKey of oldPhotoKeysToMaybeDelete) {
+        if (!remainingPhotoKeys.has(oldKey)) {
+          try {
+            await photoStorage.deletePhoto(oldKey);
+          } catch {
+            // non-fatal cleanup error
+          }
+        }
+      }
+
+      // Atomically update products AND any linked sale item references
+      setState((prev) => {
+        const nextProducts = prev.products.map((p) => {
+          const upd = moveUpdates.get(p.id);
+          if (!upd) return p;
+          return {
+            ...p,
+            boxId: targetBox.id,
+            codigo: upd.nextCode,
+            fotoKey: upd.nextFotoKey,
+            fotoNombre: upd.nextFotoNombre,
+            updatedAt: nowIso,
+          };
+        });
+
+        const nextSales = prev.sales.map((s) => {
+          let changed = false;
+          const nextItems = s.items.map((it) => {
+            const upd = moveUpdates.get(it.productId);
+            if (!upd) return it;
+            changed = true;
+            return {
+              ...it,
+              boxId: targetBox.id,
+              codigo: upd.nextCode,
+            };
+          });
+          return changed ? { ...s, items: nextItems, updatedAt: nowIso } : s;
+        });
+
+        return {
+          ...prev,
+          updatedAt: nowIso,
+          products: nextProducts,
+          sales: nextSales,
+        };
+      });
+
+      const refreshedPhotos = await photoStorage.getAllPhotos();
+      setPhotos(refreshedPhotos);
+
+      if (productsToMove.length === 1) {
+        const single = productsToMove[0];
+        const info = moveUpdates.get(single.id)!;
+        pushToast({
+          type: 'success',
+          title: `Producto mudado a ${targetBox.codigo}`,
+          detail: `${info.oldCode} → ${info.nextCode} (foto y costos actualizados).`,
+        });
+      } else {
+        pushToast({
+          type: 'success',
+          title: `${productsToMove.length} productos mudados a ${targetBox.codigo}`,
+          detail: 'Códigos, fotos y costos prorrateados actualizados automáticamente.',
+        });
+      }
+
+      return productsToMove.length;
     },
     [pushToast]
   );
@@ -3901,6 +4099,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       deleteBox,
       saveProduct,
       deleteProduct,
+      moveProductsToBox,
       applyBulkDiscount,
       uploadProductPhoto,
       removeProductPhoto,
@@ -3969,6 +4168,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       deleteBox,
       saveProduct,
       deleteProduct,
+      moveProductsToBox,
       applyBulkDiscount,
       uploadProductPhoto,
       removeProductPhoto,
