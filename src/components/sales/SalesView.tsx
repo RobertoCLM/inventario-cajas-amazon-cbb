@@ -80,6 +80,30 @@ function buildWhatsAppReminderUrl(sale: Sale): string {
   return `https://wa.me/${phonePrefix}?text=${encodeURIComponent(msg)}`;
 }
 
+const CLIENT_AVATAR_PALETTES = [
+  'bg-indigo-100 text-indigo-800 ring-indigo-200',
+  'bg-emerald-100 text-emerald-800 ring-emerald-200',
+  'bg-amber-100 text-amber-900 ring-amber-200',
+  'bg-rose-100 text-rose-800 ring-rose-200',
+  'bg-sky-100 text-sky-800 ring-sky-200',
+  'bg-violet-100 text-violet-800 ring-violet-200',
+] as const;
+
+function getClientAvatarStyle(name: string): { initials: string; cls: string } {
+  const clean = (name || '?').trim();
+  const parts = clean.split(/\s+/).filter(Boolean);
+  const initials =
+    parts.length >= 2
+      ? `${parts[0][0]}${parts[1][0]}`.toUpperCase()
+      : clean.slice(0, 2).toUpperCase();
+  let hash = 0;
+  for (let i = 0; i < clean.length; i++) {
+    hash = (hash * 31 + clean.charCodeAt(i)) | 0;
+  }
+  const cls = CLIENT_AVATAR_PALETTES[Math.abs(hash) % CLIENT_AVATAR_PALETTES.length];
+  return { initials: initials || '?', cls };
+}
+
 const SALES_VIEW_MEM_KEY = 'amazon_cbb_sales_view_v1';
 
 export const SalesView: React.FC<SalesViewProps> = ({
@@ -791,8 +815,9 @@ export const SalesView: React.FC<SalesViewProps> = ({
               Aún no hay clientes registrados. Toca "+ Nuevo Cliente" arriba para registrar el primero.
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
               {clientProfiles.map((c) => {
+                const avatar = getClientAvatarStyle(c.nombre);
                 const cleanDigits = c.telefono.replace(/\D/g, '');
                 const phonePrefix =
                   cleanDigits.length === 8
@@ -815,21 +840,28 @@ export const SalesView: React.FC<SalesViewProps> = ({
                 return (
                   <div
                     key={c.key}
-                    className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+                    className="flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm transition hover:border-slate-300"
                   >
                     <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="text-sm font-extrabold text-slate-900">{c.nombre}</p>
-                          <p className="text-[11px] text-slate-500">
-                            {c.telefono || 'Sin WhatsApp'}
-                            {c.ultimaFecha ? ` • ${c.comprasCount > 0 ? `Última compra: ${c.ultimaFecha}` : `Registrado: ${c.ultimaFecha}`}` : ''}
-                          </p>
-                          {c.notas && (
-                            <p className="mt-0.5 text-[10px] italic text-slate-400">{c.notas}</p>
-                          )}
+                      <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2.5">
+                        <div className="flex min-w-0 items-start gap-2.5">
+                          <span
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-extrabold ring-1 ${avatar.cls}`}
+                          >
+                            {avatar.initials}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-extrabold text-slate-900">{c.nombre}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {c.telefono || 'Sin WhatsApp'}
+                              {c.ultimaFecha ? ` • ${c.comprasCount > 0 ? `Última compra: ${c.ultimaFecha}` : `Registrado: ${c.ultimaFecha}`}` : ''}
+                            </p>
+                            {c.notas && (
+                              <p className="mt-0.5 text-[10px] italic text-slate-400">{c.notas}</p>
+                            )}
+                          </div>
                         </div>
-                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${reliability.cls}`}>
+                        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${reliability.cls}`}>
                           {reliability.label}
                         </span>
                       </div>
@@ -1306,10 +1338,10 @@ export const SalesView: React.FC<SalesViewProps> = ({
         </div>
       )}
 
-      {/* Sales Cards (Mobile) & Compact Table (Desktop) */}
-      <div className="mac-glass overflow-hidden rounded-2xl">
+      {/* Sales Cards (Mobile: independent spaced cards) & Compact Table (Desktop) */}
+      <div className="md:mac-glass md:overflow-hidden md:rounded-2xl">
         {filteredSales.length === 0 ? (
-          <div className="px-6 py-14 text-center">
+          <div className="mac-glass rounded-2xl px-6 py-14 text-center md:rounded-none md:bg-transparent md:shadow-none">
             <ShoppingBag className="mx-auto h-10 w-10 text-slate-300" />
             <h3 className="mt-3 text-sm font-bold text-slate-800">
               {clientFilter
@@ -1328,8 +1360,8 @@ export const SalesView: React.FC<SalesViewProps> = ({
           </div>
         ) : (
           <>
-            {/* Mobile-first Cards View (zero horizontal scroll on phones!) */}
-            <div className="divide-y divide-slate-200/80 md:hidden">
+            {/* Mobile-first Independent Cards View (clear separation between clients!) */}
+            <div className="space-y-3.5 md:hidden">
               {filteredSales.map((sale) => {
                 const isExpanded = expandedSaleId === sale.id;
                 const isLoteLibre = sale.tipoVenta === 'lote_libre' || sale.items.length === 0;
@@ -1354,24 +1386,44 @@ export const SalesView: React.FC<SalesViewProps> = ({
 
                 const isSelectedForMerge = selectedSaleIds.includes(sale.id);
                 const isEditingTotal = editingTotalSaleId === sale.id;
+                const avatar = getClientAvatarStyle(sale.cliente);
 
                 return (
                   <div
                     key={sale.id}
-                    className={`space-y-3 p-3.5 ${isSelectedForMerge ? 'bg-amber-50/50' : ''}`}
+                    className={`overflow-hidden rounded-2xl border shadow-sm transition ${
+                      isSelectedForMerge
+                        ? 'border-amber-400 bg-amber-50/40 ring-1 ring-amber-300'
+                        : 'border-slate-200/90 bg-white/95'
+                    }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
+                    {/* Distinct Client Header Strip */}
+                    <div
+                      className={`flex items-start justify-between gap-2 border-b px-3.5 py-2.5 ${
+                        isSelectedForMerge
+                          ? 'border-amber-200 bg-amber-50/90'
+                          : 'border-slate-200/80 bg-slate-50/90'
+                      }`}
+                    >
                       <div className="flex min-w-0 items-start gap-2">
                         <input
                           type="checkbox"
                           checked={isSelectedForMerge}
                           onChange={() => toggleSelectSale(sale.id)}
                           title="Seleccionar para agrupar en 1 solo Lote / Combo"
-                          className="mt-1 h-4 w-4 shrink-0 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                          className="mt-2 h-4 w-4 shrink-0 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
                         />
+                        <span
+                          className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-extrabold ring-1 ${avatar.cls}`}
+                        >
+                          {avatar.initials}
+                        </span>
                         <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-mono text-xs font-bold text-slate-900">
+                          <p className="truncate text-sm font-extrabold text-slate-900">
+                            {sale.cliente}
+                          </p>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-[10px] font-bold text-slate-600">
                               {sale.id}
                             </span>
                             <select
@@ -1381,7 +1433,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                               className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ${
                                 sale.loteNombre
                                   ? 'bg-amber-100 text-amber-900 ring-1 ring-amber-300'
-                                  : 'bg-slate-100 text-slate-500'
+                                  : 'bg-white text-slate-500 ring-1 ring-slate-200'
                               }`}
                             >
                               <option value="">Sin lote</option>
@@ -1395,13 +1447,10 @@ export const SalesView: React.FC<SalesViewProps> = ({
                                   sale.loteNombre
                                 ) && <option value={sale.loteNombre}>{sale.loteNombre}</option>}
                             </select>
-                            <span className="text-[11px] text-slate-400">• {sale.fecha}</span>
+                            <span className="text-[10px] text-slate-400">• {sale.fecha}</span>
                           </div>
-                          <p className="mt-0.5 truncate text-sm font-extrabold text-slate-900">
-                            {sale.cliente}
-                          </p>
                           {sale.telefono && (
-                            <p className="text-[11px] text-slate-500">{sale.telefono}</p>
+                            <p className="text-[10px] text-slate-500">{sale.telefono}</p>
                           )}
                         </div>
                       </div>
@@ -1425,6 +1474,8 @@ export const SalesView: React.FC<SalesViewProps> = ({
                         </button>
                       </div>
                     </div>
+
+                    <div className="space-y-3 p-3.5">
 
                     {/* Items / Lote summary */}
                     <div className="rounded-xl bg-slate-50 px-2.5 py-2 text-xs">
@@ -1779,6 +1830,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                         )}
                       </div>
                     )}
+                    </div>
                   </div>
                 );
               })}
@@ -1803,7 +1855,17 @@ export const SalesView: React.FC<SalesViewProps> = ({
                   </tr>
                 </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredSales.map((sale) => {
+                {(() => {
+                  let clientGroupIdx = 0;
+                  let prevClientKey = '';
+                  return filteredSales.map((sale, rowIdx) => {
+                  const currClientKey = sale.cliente.trim().toLowerCase();
+                  const isNewClientBoundary = rowIdx > 0 && currClientKey !== prevClientKey;
+                  if (isNewClientBoundary) clientGroupIdx++;
+                  prevClientKey = currClientKey;
+                  const rowAltBg = clientGroupIdx % 2 === 1;
+                  const avatar = getClientAvatarStyle(sale.cliente);
+
                   const isExpanded = expandedSaleId === sale.id;
                   const isLoteLibre = sale.tipoVenta === 'lote_libre' || sale.items.length === 0;
                   const loteBox = sale.boxId ? boxMap.get(sale.boxId) : undefined;
@@ -1833,8 +1895,14 @@ export const SalesView: React.FC<SalesViewProps> = ({
                   return (
                     <React.Fragment key={sale.id}>
                       <tr
-                        className={`hover:bg-slate-50/80 ${
-                          isSelectedForMerge ? 'bg-amber-50/60' : ''
+                        className={`transition hover:bg-sky-50/45 ${
+                          isNewClientBoundary ? 'border-t-2 border-slate-300' : ''
+                        } ${
+                          isSelectedForMerge
+                            ? 'bg-amber-50/70'
+                            : rowAltBg
+                              ? 'bg-slate-50/65'
+                              : 'bg-white'
                         }`}
                       >
                         <td className="px-1.5 py-2.5 text-center">
@@ -1875,11 +1943,20 @@ export const SalesView: React.FC<SalesViewProps> = ({
                           </select>
                         </td>
 
-                        <td className="max-w-[105px] px-1.5 py-2.5">
-                          <p className="truncate font-bold text-slate-900">{sale.cliente}</p>
-                          {sale.telefono && (
-                            <p className="truncate text-[10px] text-slate-500">{sale.telefono}</p>
-                          )}
+                        <td className="max-w-[125px] px-1.5 py-2.5">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[9px] font-extrabold ring-1 ${avatar.cls}`}
+                            >
+                              {avatar.initials}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="truncate font-bold text-slate-900">{sale.cliente}</p>
+                              {sale.telefono && (
+                                <p className="truncate text-[10px] text-slate-500">{sale.telefono}</p>
+                              )}
+                            </div>
+                          </div>
                         </td>
 
                         <td className="min-w-[205px] max-w-[265px] px-2 py-2.5">
@@ -2048,7 +2125,11 @@ export const SalesView: React.FC<SalesViewProps> = ({
 
                         <td
                           className={`sticky right-0 z-10 whitespace-nowrap px-1.5 py-2.5 text-right backdrop-blur-md shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.1)] ${
-                            isSelectedForMerge ? 'bg-amber-50/95' : 'bg-white/95'
+                            isSelectedForMerge
+                              ? 'bg-amber-50/95'
+                              : rowAltBg
+                                ? 'bg-slate-50/95'
+                                : 'bg-white/95'
                           }`}
                         >
                           <div className="inline-flex items-center divide-x divide-slate-200/90 overflow-hidden rounded-xl border border-slate-200/90 bg-slate-50/80">
@@ -2515,7 +2596,8 @@ export const SalesView: React.FC<SalesViewProps> = ({
                       )}
                     </React.Fragment>
                   );
-                })}
+                });
+                })()}
               </tbody>
             </table>
           </div>

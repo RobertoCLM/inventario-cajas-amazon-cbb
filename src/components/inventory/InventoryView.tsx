@@ -4,6 +4,8 @@ import {
   Camera,
   Check,
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Coins,
   Edit3,
@@ -66,7 +68,8 @@ const STATUS_STYLE: Record<ProductStatus, string> = {
   Reservado: 'bg-amber-50 text-amber-800 border-amber-200',
   'Entregado (Pago Parcial)': 'bg-orange-50 text-orange-800 border-orange-200',
   'Vendido (100% pagado)': 'bg-emerald-50 text-emerald-800 border-emerald-200',
-  'Uso Personal / Regalo': 'bg-purple-50 text-purple-800 border-purple-200',
+  'Uso Personal': 'bg-violet-50 text-violet-800 border-violet-200',
+  Regalo: 'bg-rose-50 text-rose-800 border-rose-200',
 };
 
 export const InventoryView: React.FC<InventoryViewProps> = ({
@@ -121,6 +124,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [viewMode, setViewMode] = useState<'cards' | 'table'>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'cards' : 'table'
   );
+  const [summaryExpanded, setSummaryExpanded] = useState(true);
 
   const knownClientOptions = useMemo(() => {
     const map = new Map<string, { nombre: string; telefono: string }>();
@@ -551,12 +555,236 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <datalist id="inventory-inline-clients">
         {knownClientOptions.map((c) => (
           <option key={c.nombre} value={c.nombre} />
         ))}
       </datalist>
+
+      {/* Compact Collapsible Net Profit Summary — Placed at TOP so search results stay right underneath */}
+      {(() => {
+        const faltanteCaja = round2(Math.max(0, boxSummary.costoBaseCaja - boxSummary.ingresoCobradoReal));
+        const hasCalle = boxSummary.porCobrarCalle > 0;
+        const recoveryPct = Math.min(100, Math.max(0, boxSummary.porcentajeRecuperacionReal));
+        const isRecovered = boxSummary.porcentajeRecuperacionReal >= 100;
+        const personalCount = boxSummary.conteoPorEstado['Uso Personal'] ?? 0;
+        const regaloCount = boxSummary.conteoPorEstado['Regalo'] ?? 0;
+
+        return (
+          <div className="mac-glass rounded-2xl p-3 sm:p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <span className="mac-squircle inline-flex shrink-0 items-center gap-1 rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                  <Boxes className="h-3 w-3" />
+                  {boxSummary.boxCodigo}
+                </span>
+                <h2 className="truncate text-xs font-extrabold text-slate-900">
+                  Resumen — {boxSummary.totalItems} ítems ({boxSummary.totalUnidades} u.)
+                </h2>
+                {!summaryExpanded && (
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold tabular-nums ring-1 ${
+                      boxSummary.utilidadNetaVendida >= 0
+                        ? 'bg-emerald-50 text-emerald-800 ring-emerald-200'
+                        : 'bg-rose-50 text-rose-700 ring-rose-200'
+                    }`}
+                  >
+                    Util. {formatBsCompact(boxSummary.utilidadNetaVendida)}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ring-1 ${
+                    boxSummary.utilidadNetaVendida >= 0
+                      ? 'bg-emerald-500/15 text-emerald-800 ring-emerald-400/50'
+                      : 'bg-rose-500/15 text-rose-800 ring-rose-400/50'
+                  }`}
+                >
+                  ROI {formatPct(boxSummary.roiVendidoPct)}
+                </span>
+                <span className="hidden rounded-full bg-white/75 px-2 py-0.5 text-[10px] font-bold text-slate-600 ring-1 ring-slate-200/80 sm:inline">
+                  Proy. {formatPct(boxSummary.roiProyectadoPct)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSummaryExpanded((v) => !v)}
+                  className="inline-flex items-center gap-0.5 rounded-lg bg-white/80 px-2 py-0.5 text-[10px] font-bold text-slate-700 ring-1 ring-slate-200/80 transition hover:bg-white"
+                >
+                  {summaryExpanded ? (
+                    <>
+                      Ocultar <ChevronUp className="h-3 w-3" />
+                    </>
+                  ) : (
+                    <>
+                      Ver <ChevronDown className="h-3 w-3" />
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {summaryExpanded && (
+              <>
+                <div className="mt-2.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4 xl:grid-cols-7">
+                  {/* 1. Utilidad Neta Real (Vendido + Uso Personal - Costo, regalos ya descontados) */}
+                  <div
+                    className={`mac-tile min-w-0 rounded-xl p-2 sm:p-2.5 ${
+                      boxSummary.utilidadNetaVendida >= 0
+                        ? 'border-emerald-300/85 bg-gradient-to-br from-emerald-50/90 to-teal-50/75 ring-1 ring-emerald-300/50'
+                        : 'border-rose-300/85 bg-gradient-to-br from-rose-50/90 to-amber-50/65 ring-1 ring-rose-300/50'
+                    }`}
+                  >
+                    <span
+                      className={`block truncate text-[9px] font-extrabold uppercase tracking-wide ${
+                        boxSummary.utilidadNetaVendida >= 0 ? 'text-emerald-800' : 'text-rose-800'
+                      }`}
+                    >
+                      Utilidad Real
+                    </span>
+                    <span
+                      className={`mt-0.5 block truncate text-sm font-extrabold tabular-nums sm:text-base ${
+                        boxSummary.utilidadNetaVendida >= 0 ? 'text-emerald-800' : 'text-rose-700'
+                      }`}
+                    >
+                      {formatBs(boxSummary.utilidadNetaVendida)}
+                    </span>
+                    <span className="block truncate text-[9px] text-slate-600">
+                      {regaloCount > 0
+                        ? `Incl. Regalos −${formatBsCompact(boxSummary.costoRegalos)}`
+                        : hasCalle
+                          ? `En mano: ${formatBsCompact(boxSummary.utilidadRealEnMano)}`
+                          : 'Vendido − Costo'}
+                    </span>
+                  </div>
+
+                  {/* 2. Cobrado Caja */}
+                  <div className="mac-tile min-w-0 rounded-xl p-2 sm:p-2.5">
+                    <span className="block truncate text-[9px] font-extrabold uppercase tracking-wide text-emerald-700">
+                      Cobrado Caja
+                    </span>
+                    <span className="mt-0.5 block truncate text-sm font-extrabold tabular-nums text-slate-900 sm:text-base">
+                      {formatBs(boxSummary.ingresoCobradoReal)}
+                    </span>
+                    <span className="block truncate text-[9px] text-emerald-700">
+                      Recup. {formatPct(boxSummary.porcentajeRecuperacionReal)}
+                    </span>
+                  </div>
+
+                  {/* 3. Faltante */}
+                  <div className="mac-tile min-w-0 rounded-xl p-2 sm:p-2.5">
+                    <span className="block truncate text-[9px] font-extrabold uppercase tracking-wide text-amber-800">
+                      {hasCalle ? 'Por Cobrar' : faltanteCaja > 0 ? 'Falta Caja' : 'Faltante'}
+                    </span>
+                    <span
+                      className={`mt-0.5 block truncate text-sm font-extrabold tabular-nums sm:text-base ${
+                        hasCalle || faltanteCaja > 0 ? 'text-amber-900' : 'text-emerald-700'
+                      }`}
+                    >
+                      {formatBs(hasCalle ? boxSummary.porCobrarCalle : faltanteCaja)}
+                    </span>
+                    <span className="block truncate text-[9px] text-slate-500">
+                      {hasCalle
+                        ? `Falta caja: ${formatBsCompact(faltanteCaja)}`
+                        : faltanteCaja > 0
+                          ? 'Calle: Bs 0'
+                          : '100% recuperada'}
+                    </span>
+                  </div>
+
+                  {/* 4. Total Vendido (clientes + Uso Personal) */}
+                  <div className="mac-tile min-w-0 rounded-xl p-2 sm:p-2.5">
+                    <span className="block truncate text-[9px] font-bold uppercase tracking-wide text-brand-700">
+                      Total Vendido
+                    </span>
+                    <span className="mt-0.5 block truncate text-sm font-extrabold tabular-nums text-slate-900 sm:text-base">
+                      {formatBs(boxSummary.totalComprometidoVentas)}
+                    </span>
+                    <span className="block truncate text-[9px] text-slate-500">
+                      Cobrado + calle
+                    </span>
+                  </div>
+
+                  {/* 5. Casilla dedicada Uso Personal (suma a Utilidad) + Regalos (descuenta costo) */}
+                  <div className="mac-tile min-w-0 rounded-xl border-violet-200/90 bg-gradient-to-br from-violet-50/85 to-purple-50/60 p-2 sm:p-2.5">
+                    <span className="block truncate text-[9px] font-extrabold uppercase tracking-wide text-violet-800">
+                      Uso Personal
+                    </span>
+                    <span className="mt-0.5 block truncate text-sm font-extrabold tabular-nums text-violet-900 sm:text-base">
+                      {formatBs(boxSummary.valorUsoPersonal)}
+                    </span>
+                    <span className="block truncate text-[9px] text-violet-700">
+                      {regaloCount > 0
+                        ? `Regalo: ${regaloCount} (−${formatBsCompact(boxSummary.costoRegalos)})`
+                        : `${personalCount} ítem${personalCount === 1 ? '' : 's'} • Suma a util.`}
+                    </span>
+                  </div>
+
+                  {/* 6. Costo Caja */}
+                  <div className="mac-tile min-w-0 rounded-xl p-2 sm:p-2.5">
+                    <span className="block truncate text-[9px] font-bold uppercase tracking-wide text-slate-500">
+                      Costo Caja
+                    </span>
+                    <span className="mt-0.5 block truncate text-sm font-extrabold tabular-nums text-slate-800 sm:text-base">
+                      {formatBs(boxSummary.costoBaseCaja)}
+                    </span>
+                    <span className="block truncate text-[9px] text-slate-500">
+                      Prom. {formatBsCompact(boxSummary.costoUnitarioPromedio)}/u.
+                    </span>
+                  </div>
+
+                  {/* 7. Util. Proyectada (P. Final) */}
+                  <div className="mac-tile col-span-2 min-w-0 rounded-xl p-2 sm:col-span-2 sm:p-2.5 xl:col-span-1">
+                    <span className="block truncate text-[9px] font-bold uppercase tracking-wide text-sky-700">
+                      Proy. (P. Final)
+                    </span>
+                    <span
+                      className={`mt-0.5 block truncate text-sm font-extrabold tabular-nums sm:text-base ${
+                        boxSummary.utilidadNetaProyectada >= 0 ? 'text-sky-900' : 'text-rose-600'
+                      }`}
+                    >
+                      {formatBs(boxSummary.utilidadNetaProyectada)}
+                    </span>
+                    <span className="block truncate text-[9px] text-slate-500">
+                      P. Final {formatBsCompact(boxSummary.proyeccionPrecioFinal)}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Slim Recovery Bar */}
+                <div className="mt-2 rounded-lg bg-slate-900/[0.04] px-2.5 py-1.5 ring-1 ring-white/70">
+                  <div className="flex items-center justify-between gap-2 text-[10px] font-semibold">
+                    <span className="text-slate-600">Recuperación Real en Caja</span>
+                    <span
+                      className={`truncate tabular-nums font-extrabold ${
+                        isRecovered ? 'text-emerald-700' : 'text-amber-800'
+                      }`}
+                    >
+                      {formatPct(boxSummary.porcentajeRecuperacionReal)}
+                      {isRecovered
+                        ? ` • +${formatBsCompact(boxSummary.utilidadRealEnMano)}`
+                        : ` • Falta ${formatBsCompact(faltanteCaja)}`}
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-900/10">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${
+                        isRecovered
+                          ? 'bg-gradient-to-r from-emerald-400 to-teal-500'
+                          : 'bg-gradient-to-r from-sky-400 via-indigo-400 to-amber-400'
+                      }`}
+                      style={{ width: `${recoveryPct}%` }}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Toolbar */}
       <div className="mac-glass flex flex-col gap-3 rounded-2xl p-4">
         <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
@@ -874,228 +1102,6 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         </div>
       </div>
 
-      {/* Upgraded 6-Tile macOS Glass Net Profit Summary — Real Sold + Cobrado en Caja + Faltante */}
-      {(() => {
-        const faltanteCaja = round2(Math.max(0, boxSummary.costoBaseCaja - boxSummary.ingresoCobradoReal));
-        const hasCalle = boxSummary.porCobrarCalle > 0;
-        const recoveryPct = Math.min(100, Math.max(0, boxSummary.porcentajeRecuperacionReal));
-        const isRecovered = boxSummary.porcentajeRecuperacionReal >= 100;
-
-        return (
-          <div className="mac-glass rounded-3xl p-4 sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <span className="mac-squircle inline-flex items-center gap-1 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 px-2.5 py-1 text-[11px] font-bold text-white">
-                  <Boxes className="h-3.5 w-3.5" />
-                  {boxSummary.boxCodigo}
-                </span>
-                <div>
-                  <h2 className="text-xs font-extrabold text-slate-900 sm:text-sm">
-                    Resumen de Utilidad Neta — {boxSummary.totalItems} ítems ({boxSummary.totalUnidades} u.)
-                  </h2>
-                  <p className="text-[10px] font-medium text-slate-500">
-                    Comparativa real (Vendido y Cobrado en Caja) frente al precio proyectado (P. Final)
-                  </p>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span
-                  className={`rounded-full px-3 py-1 text-[11px] font-extrabold ring-1 ${
-                    boxSummary.utilidadNetaVendida >= 0
-                      ? 'bg-emerald-500/15 text-emerald-800 ring-emerald-400/50'
-                      : 'bg-rose-500/15 text-rose-800 ring-rose-400/50'
-                  }`}
-                >
-                  ROI Real {formatPct(boxSummary.roiVendidoPct)}
-                </span>
-                <span className="rounded-full bg-white/75 px-2.5 py-1 text-[10px] font-bold text-slate-600 ring-1 ring-slate-200/80">
-                  Proy. {formatPct(boxSummary.roiProyectadoPct)}
-                </span>
-              </div>
-            </div>
-
-            <div className="mt-3.5 grid grid-cols-2 gap-2.5 lg:grid-cols-3">
-              {/* 1. PRIMARY HIGHLIGHTED: Utilidad Neta Real (Vendido − Costo Caja) */}
-              <div
-                className={`mac-tile min-w-0 rounded-2xl p-3 sm:p-3.5 ${
-                  boxSummary.utilidadNetaVendida >= 0
-                    ? 'border-emerald-300/85 bg-gradient-to-br from-emerald-50/90 via-white/80 to-teal-50/75 ring-1 ring-emerald-300/55'
-                    : 'border-rose-300/85 bg-gradient-to-br from-rose-50/90 via-white/80 to-amber-50/65 ring-1 ring-rose-300/55'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <span
-                    className={`text-[10px] font-extrabold uppercase tracking-wider ${
-                      boxSummary.utilidadNetaVendida >= 0 ? 'text-emerald-800' : 'text-rose-800'
-                    }`}
-                  >
-                    Utilidad Neta Real (Vendido)
-                  </span>
-                  <span
-                    className={`mac-squircle flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br text-white ${
-                      boxSummary.utilidadNetaVendida >= 0
-                        ? 'from-emerald-400 to-teal-600'
-                        : 'from-rose-400 to-red-600'
-                    }`}
-                  >
-                    <TrendingUp className="h-3.5 w-3.5" />
-                  </span>
-                </div>
-                <span
-                  className={`mt-1 block truncate text-base font-extrabold tracking-tight tabular-nums sm:text-xl ${
-                    boxSummary.utilidadNetaVendida >= 0 ? 'text-emerald-800' : 'text-rose-700'
-                  }`}
-                >
-                  {formatBs(boxSummary.utilidadNetaVendida)}
-                </span>
-                <span className="block text-[10px] font-medium text-slate-600">
-                  Vendido ({formatBsCompact(boxSummary.totalComprometidoVentas)}) − Costo ({formatBsCompact(boxSummary.costoBaseCaja)})
-                </span>
-                {hasCalle && (
-                  <span className="mt-0.5 block text-[10px] font-bold text-emerald-700">
-                    En mano: {formatBsCompact(boxSummary.utilidadRealEnMano)}
-                  </span>
-                )}
-              </div>
-
-              {/* 2. Cobrado Real en Caja */}
-              <div className="mac-tile min-w-0 rounded-2xl p-3 sm:p-3.5">
-                <div className="flex items-start justify-between gap-2">
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">
-                    Cobrado Real en Caja
-                  </span>
-                  <span className="mac-squircle flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-green-600 text-white">
-                    <Wallet className="h-3.5 w-3.5" />
-                  </span>
-                </div>
-                <span className="mt-1 block truncate text-base font-extrabold tracking-tight tabular-nums text-slate-900 sm:text-xl">
-                  {formatBs(boxSummary.ingresoCobradoReal)}
-                </span>
-                <span className="block text-[10px] font-medium text-emerald-700">
-                  En mano • Recup. {formatPct(boxSummary.porcentajeRecuperacionReal)}
-                </span>
-              </div>
-
-              {/* 3. Faltante (Por Cobrar en Calle / Recuperar Caja) */}
-              <div className="mac-tile min-w-0 rounded-2xl p-3 sm:p-3.5">
-                <div className="flex items-start justify-between gap-2">
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-800">
-                    {hasCalle ? 'Faltante por Cobrar' : faltanteCaja > 0 ? 'Faltante de Caja' : 'Faltante'}
-                  </span>
-                  <span
-                    className={`mac-squircle flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br text-white ${
-                      hasCalle || faltanteCaja > 0
-                        ? 'from-amber-400 to-orange-500'
-                        : 'from-teal-400 to-emerald-500'
-                    }`}
-                  >
-                    <Coins className="h-3.5 w-3.5" />
-                  </span>
-                </div>
-                <span
-                  className={`mt-1 block truncate text-base font-extrabold tracking-tight tabular-nums sm:text-xl ${
-                    hasCalle || faltanteCaja > 0 ? 'text-amber-900' : 'text-emerald-700'
-                  }`}
-                >
-                  {formatBs(hasCalle ? boxSummary.porCobrarCalle : faltanteCaja)}
-                </span>
-                <span className="block text-[10px] font-medium text-slate-500">
-                  {hasCalle
-                    ? faltanteCaja > 0
-                      ? `Falta recuperar caja: ${formatBsCompact(faltanteCaja)}`
-                      : '¡Costo de caja recuperado!'
-                    : faltanteCaja > 0
-                      ? 'Por cobrar en calle: Bs 0'
-                      : '¡Caja 100% recuperada y sin saldos!'}
-                </span>
-              </div>
-
-              {/* 4. Total Vendido Real */}
-              <div className="mac-tile min-w-0 rounded-2xl p-3 sm:p-3.5">
-                <div className="flex items-start justify-between gap-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-brand-700">
-                    Total Vendido Real
-                  </span>
-                  <span className="mac-squircle flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 to-blue-600 text-white">
-                    <ShoppingBag className="h-3.5 w-3.5" />
-                  </span>
-                </div>
-                <span className="mt-1 block truncate text-base font-extrabold tabular-nums text-slate-900 sm:text-xl">
-                  {formatBs(boxSummary.totalComprometidoVentas)}
-                </span>
-                <span className="block text-[10px] text-slate-500">
-                  Cobrado + Por cobrar
-                </span>
-              </div>
-
-              {/* 5. Costo de Caja */}
-              <div className="mac-tile min-w-0 rounded-2xl p-3 sm:p-3.5">
-                <div className="flex items-start justify-between gap-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                    Costo de Caja
-                  </span>
-                  <span className="mac-squircle flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-slate-500 to-slate-700 text-white">
-                    <PiggyBank className="h-3.5 w-3.5" />
-                  </span>
-                </div>
-                <span className="mt-1 block truncate text-base font-extrabold tabular-nums text-slate-800 sm:text-xl">
-                  {formatBs(boxSummary.costoBaseCaja)}
-                </span>
-                <span className="block text-[10px] text-slate-500">
-                  Prom. {formatBs(boxSummary.costoUnitarioPromedio)}/u.
-                </span>
-              </div>
-
-              {/* 6. Utilidad Proyectada (P. Final) */}
-              <div className="mac-tile min-w-0 rounded-2xl p-3 sm:p-3.5">
-                <div className="flex items-start justify-between gap-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-violet-700">
-                    Util. Proyectada (P. Final)
-                  </span>
-                  <span className="mac-squircle flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-400 to-purple-600 text-white">
-                    <Sparkles className="h-3.5 w-3.5" />
-                  </span>
-                </div>
-                <span
-                  className={`mt-1 block truncate text-base font-extrabold tabular-nums sm:text-xl ${
-                    boxSummary.utilidadNetaProyectada >= 0 ? 'text-violet-900' : 'text-rose-600'
-                  }`}
-                >
-                  {formatBs(boxSummary.utilidadNetaProyectada)}
-                </span>
-                <span className="block text-[10px] text-slate-500">
-                  P. Final: {formatBsCompact(boxSummary.proyeccionPrecioFinal)} • ROI{' '}
-                  {formatPct(boxSummary.roiProyectadoPct)}
-                </span>
-              </div>
-            </div>
-
-            {/* Slim Translucent Recovery Progress Bar */}
-            <div className="mt-3.5 rounded-xl bg-slate-900/[0.04] px-3 py-2 ring-1 ring-white/70">
-              <div className="flex items-center justify-between text-[11px] font-semibold">
-                <span className="text-slate-600">Recuperación Real en Caja</span>
-                <span className={isRecovered ? 'text-emerald-700 font-extrabold' : 'text-amber-800 font-extrabold'}>
-                  {formatPct(boxSummary.porcentajeRecuperacionReal)}
-                  {isRecovered
-                    ? ` • Superávit: +${formatBsCompact(boxSummary.utilidadRealEnMano)}`
-                    : ` • Falta: ${formatBsCompact(faltanteCaja)}`}
-                </span>
-              </div>
-              <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-900/10">
-                <div
-                  className={`h-full rounded-full transition-all duration-500 ${
-                    isRecovered
-                      ? 'bg-gradient-to-r from-emerald-400 to-teal-500'
-                      : 'bg-gradient-to-r from-sky-400 via-indigo-400 to-amber-400'
-                  }`}
-                  style={{ width: `${recoveryPct}%` }}
-                />
-              </div>
-            </div>
-          </div>
-        );
-      })()}
-
       {/* Cards View (Mobile-first crisp cards) OR Full 13-Column Table */}
       {viewMode === 'cards' ? (
         <div className="space-y-3">
@@ -1372,8 +1378,22 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                               saveProduct({
                                 ...p,
                                 estado: nextStatus,
+                                compradorNombre:
+                                  nextStatus === 'Uso Personal' || nextStatus === 'Regalo' || nextStatus === 'Disponible'
+                                    ? undefined
+                                    : p.compradorNombre,
+                                compradorTelefono:
+                                  nextStatus === 'Uso Personal' || nextStatus === 'Regalo' || nextStatus === 'Disponible'
+                                    ? undefined
+                                    : p.compradorTelefono,
                                 precioVendidoReal:
-                                  nextStatus === 'Disponible' ? 0 : p.precioVendidoReal,
+                                  nextStatus === 'Disponible' || nextStatus === 'Regalo'
+                                    ? 0
+                                    : nextStatus === 'Uso Personal'
+                                      ? p.precioVendidoReal > 0
+                                        ? p.precioVendidoReal
+                                        : round2(p.precioFinal * p.cantidad)
+                                      : p.precioVendidoReal,
                                 montoPagadoParcial:
                                   nextStatus === 'Entregado (Pago Parcial)'
                                     ? (p.montoPagadoParcial ?? 0)
@@ -1397,6 +1417,30 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                               </option>
                             ))}
                           </select>
+                          {p.estado === 'Uso Personal' && (
+                            <div className="flex items-center justify-between gap-1.5 rounded-xl border border-violet-200 bg-violet-50/75 px-2.5 py-1.5 text-[11px]">
+                              <span className="font-bold text-violet-900">Personal Bs:</span>
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                value={p.precioVendidoReal > 0 ? p.precioVendidoReal : round2(p.precioFinal * p.cantidad)}
+                                onChange={(e) =>
+                                  saveProduct({
+                                    ...p,
+                                    precioVendidoReal: round2(Math.max(0, Number(e.target.value) || 0)),
+                                  })
+                                }
+                                title="Monto que pagas tú mismo (suma a Utilidad Neta)"
+                                className="w-20 rounded border border-violet-300 bg-white px-1.5 py-0.5 text-right font-extrabold tabular-nums text-violet-900 focus:border-violet-500 focus:outline-none"
+                              />
+                            </div>
+                          )}
+                          {p.estado === 'Regalo' && (
+                            <div className="rounded-xl border border-rose-200 bg-rose-50/75 px-2.5 py-1 text-[10px] font-bold text-rose-800">
+                              Regalo • Descuenta costo: −{formatBsCompact(metrics.costoProrrateado)}
+                            </div>
+                          )}
                           {renderInlineBuyerControl(p, true)}
 
                           {p.estado === 'Entregado (Pago Parcial)' && (
@@ -1943,8 +1987,22 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                                 saveProduct({
                                   ...p,
                                   estado: nextStatus,
+                                  compradorNombre:
+                                    nextStatus === 'Uso Personal' || nextStatus === 'Regalo' || nextStatus === 'Disponible'
+                                      ? undefined
+                                      : p.compradorNombre,
+                                  compradorTelefono:
+                                    nextStatus === 'Uso Personal' || nextStatus === 'Regalo' || nextStatus === 'Disponible'
+                                      ? undefined
+                                      : p.compradorTelefono,
                                   precioVendidoReal:
-                                    nextStatus === 'Disponible' ? 0 : p.precioVendidoReal,
+                                    nextStatus === 'Disponible' || nextStatus === 'Regalo'
+                                      ? 0
+                                      : nextStatus === 'Uso Personal'
+                                        ? p.precioVendidoReal > 0
+                                          ? p.precioVendidoReal
+                                          : round2(p.precioFinal * p.cantidad)
+                                        : p.precioVendidoReal,
                                   montoPagadoParcial:
                                     nextStatus === 'Entregado (Pago Parcial)'
                                       ? (p.montoPagadoParcial ?? 0)
@@ -1968,6 +2026,30 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                                 </option>
                               ))}
                             </select>
+                            {p.estado === 'Uso Personal' && (
+                              <div className="flex items-center justify-between gap-1 rounded-lg border border-violet-200 bg-violet-50/75 px-1.5 py-1 text-[10px]">
+                                <span className="font-bold text-violet-900">Personal Bs:</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="any"
+                                  value={p.precioVendidoReal > 0 ? p.precioVendidoReal : round2(p.precioFinal * p.cantidad)}
+                                  onChange={(e) =>
+                                    saveProduct({
+                                      ...p,
+                                      precioVendidoReal: round2(Math.max(0, Number(e.target.value) || 0)),
+                                    })
+                                  }
+                                  title="Monto que pagas tú mismo (suma a Utilidad Neta)"
+                                  className="w-16 rounded border border-violet-300 bg-white px-1 py-0.5 text-right text-[11px] font-extrabold tabular-nums text-violet-900 focus:border-violet-500 focus:outline-none"
+                                />
+                              </div>
+                            )}
+                            {p.estado === 'Regalo' && (
+                              <span className="inline-flex w-fit items-center rounded-md bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-800 ring-1 ring-rose-200">
+                                Costo desc.: −{formatBsCompact(metrics.costoProrrateado)}
+                              </span>
+                            )}
                             {renderInlineBuyerControl(p)}
 
                             {/* Inline payment + auto-today calendar date for Entregado (Pago Parcial) */}

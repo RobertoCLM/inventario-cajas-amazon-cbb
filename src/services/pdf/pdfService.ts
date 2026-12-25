@@ -325,9 +325,11 @@ export async function generateInventoryPdfBlob(params: {
                 ? m.cobradoRealItem > 0
                   ? `Reserv.\n(Seña ${formatBsCompact(m.cobradoRealItem)})`
                   : 'Reserv.\n(Sin seña)'
-                : p.estado === 'Uso Personal / Regalo'
-                  ? 'Uso Pers.'
-                  : p.estado;
+                : p.estado === 'Uso Personal'
+                  ? 'Personal'
+                  : p.estado === 'Regalo'
+                    ? 'Regalo'
+                    : p.estado;
 
         return [
           p.codigo,

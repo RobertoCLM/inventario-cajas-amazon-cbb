@@ -641,9 +641,9 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             }
           }
 
-          // One-time non-destructive photographic sync for CAJA-02-11 (73), CAJA-03-12 (63), and CAJA-04-09 (42)
+          // One-time non-destructive photographic + Cochabamba market prices sync for CAJA-02-11 (73), CAJA-03-12 (63), and CAJA-04-09 (42)
           // Preserves CAJA-01, all Ventas_y_Abonos, Clientes, and any existing buyer/status/sale links in Caja 2.
-          const CAJAS_234_SYNC_FLAG = 'amazon_cbb_cajas234_photos_synced_v1';
+          const CAJAS_234_SYNC_FLAG = 'amazon_cbb_cajas234_photos_synced_v2';
           if (window.localStorage.getItem(CAJAS_234_SYNC_FLAG) !== '1') {
             try {
               const targetSamples = WORKSPACE_SAMPLE_FILES.slice(1); // caja02, caja03, caja04
@@ -796,7 +796,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           } else {
             await loadWorkspaceSamples(false);
             window.localStorage.setItem('amazon_cbb_caja01_synced_v2', '1');
-            window.localStorage.setItem('amazon_cbb_cajas234_photos_synced_v1', '1');
+            window.localStorage.setItem('amazon_cbb_cajas234_photos_synced_v2', '1');
           }
           if (active) setIsBooting(false);
         }

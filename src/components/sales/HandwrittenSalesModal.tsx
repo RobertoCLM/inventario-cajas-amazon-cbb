@@ -627,7 +627,8 @@ export const HandwrittenSalesModal: React.FC<HandwrittenSalesModalProps> = ({ op
                             matchedProd &&
                             (Boolean(matchedProd.ventaId) ||
                               matchedProd.estado === 'Vendido (100% pagado)' ||
-                              matchedProd.estado === 'Uso Personal / Regalo');
+                              matchedProd.estado === 'Uso Personal' ||
+                              matchedProd.estado === 'Regalo');
                           const duplicatedInSheet =
                             it.productId && (productUsageCount.get(it.productId) ?? 0) > 1;
 

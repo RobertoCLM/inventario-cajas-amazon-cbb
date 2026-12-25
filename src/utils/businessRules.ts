@@ -14,7 +14,8 @@ export const PRODUCT_STATUSES: ProductStatus[] = [
   'Reservado',
   'Entregado (Pago Parcial)',
   'Vendido (100% pagado)',
-  'Uso Personal / Regalo',
+  'Uso Personal',
+  'Regalo',
 ];
 
 export const DEFAULT_CATEGORIES: string[] = [
@@ -96,8 +97,14 @@ export function normalizeProductStatus(raw: string | undefined | null): ProductS
   if (txt.includes('vendid') || txt.includes('pagado') || txt.includes('cobrado')) {
     return 'Vendido (100% pagado)';
   }
-  if (txt.includes('personal') || txt.includes('regalo') || txt.includes('propio') || txt.includes('retenido')) {
-    return 'Uso Personal / Regalo';
+  if (txt.includes('regalo') && !txt.includes('personal')) {
+    return 'Regalo';
+  }
+  if (txt.includes('obsequio') || txt.includes('donac')) {
+    return 'Regalo';
+  }
+  if (txt.includes('personal') || txt.includes('propio') || txt.includes('retenido')) {
+    return 'Uso Personal';
   }
   return 'Disponible';
 }
@@ -110,8 +117,10 @@ export function enforceProductBusinessRules(
   product: Product,
   linkedSale?: Sale | null
 ): { product: Product; autoFixedReason?: string } {
+  const normalizedEstado = normalizeProductStatus(product.estado);
   const sanitized: Product = {
     ...product,
+    estado: normalizedEstado,
     cantidad: Math.max(0, Number(product.cantidad) || 0),
     precioMenor: Math.max(0, Number(product.precioMenor) || 0),
     precioMayor: Math.max(0, Number(product.precioMayor) || 0),
@@ -121,21 +130,22 @@ export function enforceProductBusinessRules(
     ),
     precioFace: Math.max(0, Number(product.precioFace) || Number(product.precioMayor) || 0),
     precioFinal: Math.max(0, Number(product.precioFinal) || 0),
-    precioVendidoReal: Math.max(0, Number(product.precioVendidoReal) || 0),
+    precioVendidoReal:
+      normalizedEstado === 'Regalo' ? 0 : Math.max(0, Number(product.precioVendidoReal) || 0),
     montoPagadoParcial:
-      product.estado === 'Entregado (Pago Parcial)'
+      normalizedEstado === 'Entregado (Pago Parcial)'
         ? Math.max(0, Number(product.montoPagadoParcial) || 0)
         : 0,
     fechaPagoParcial:
-      product.estado === 'Entregado (Pago Parcial)'
+      normalizedEstado === 'Entregado (Pago Parcial)'
         ? product.fechaPagoParcial || new Date().toISOString().slice(0, 10)
         : undefined,
     montoSena:
-      product.estado === 'Reservado'
+      normalizedEstado === 'Reservado'
         ? Math.max(0, Number(product.montoSena) || 0)
         : 0,
     fechaSena:
-      product.estado === 'Reservado'
+      normalizedEstado === 'Reservado'
         ? product.fechaSena || new Date().toISOString().slice(0, 10)
         : undefined,
   };
@@ -348,18 +358,28 @@ export function computeProductMetrics(
     const sena = round2(Math.max(0, product.montoSena ?? 0));
     cobradoRealItem = sena;
     porCobrarItem = sena > 0 ? round2(Math.max(0, totalFinal - sena)) : 0;
-  } else if (product.estado === 'Uso Personal / Regalo') {
+  } else if (product.estado === 'Uso Personal') {
+    // El dueño paga este monto por sí mismo: suma como vendido/cobrado bajo etiqueta "Uso Personal"
+    const personalValue = round2(product.precioVendidoReal > 0 ? product.precioVendidoReal : totalFinal);
+    cobradoRealItem = personalValue;
+    porCobrarItem = 0;
+  } else if (product.estado === 'Regalo') {
+    // Regalo: ingreso Bs 0, descuenta el costo prorrateado en negativo
     cobradoRealItem = 0;
     porCobrarItem = 0;
   }
 
   // Ganancia Neta Ítem (Bs):
-  // - Si está vendido/parcial con precio real: precioVendidoReal - costoProrrateado
-  // - Si es Uso Personal / Regalo: -costoProrrateado (o 0 ingreso menos costo)
-  // - Si está Disponible / Reservado: ganancia proyectada (totalFinal - costoProrrateado)
+  // - Regalo: -costoProrrateado (pérdida / costo regalado)
+  // - Uso Personal: monto pagado por el dueño (o P. Final * cant.) - costoProrrateado
+  // - Vendido / Parcial con precio real: precioVendidoReal - costoProrrateado
+  // - Disponible / Reservado: ganancia proyectada (totalFinal - costoProrrateado)
   let gananciaNetaItem: number;
-  if (product.estado === 'Uso Personal / Regalo') {
+  if (product.estado === 'Regalo') {
     gananciaNetaItem = round2(-costoProrrateado);
+  } else if (product.estado === 'Uso Personal') {
+    const personalValue = round2(product.precioVendidoReal > 0 ? product.precioVendidoReal : totalFinal);
+    gananciaNetaItem = round2(personalValue - costoProrrateado);
   } else if (product.precioVendidoReal > 0) {
     gananciaNetaItem = round2(product.precioVendidoReal - costoProrrateado);
   } else {
@@ -423,6 +443,8 @@ export function computeBoxSummary(
   let proyeccionPrecioFinal = 0;
   let proyeccionSoloEnVenta = 0;
   let valorUsoPersonal = 0;
+  let costoRegalos = 0;
+  let valorRegalosPrecioFinal = 0;
   let ingresoCobradoReal = 0;
   let porCobrarCalle = 0;
 
@@ -431,7 +453,8 @@ export function computeBoxSummary(
     Reservado: 0,
     'Entregado (Pago Parcial)': 0,
     'Vendido (100% pagado)': 0,
-    'Uso Personal / Regalo': 0,
+    'Uso Personal': 0,
+    Regalo: 0,
   };
 
   for (const p of targetProducts) {
@@ -439,20 +462,28 @@ export function computeBoxSummary(
     const metrics = computeProductMetrics(p, box, unitsByBox.get(p.boxId) ?? 0, salesMap);
 
     totalUnidades += Math.max(0, p.cantidad);
-    proyeccionVentaRapida += metrics.totalVentaRapida;
-    proyeccionFace += metrics.totalFace;
-    proyeccionPrecioMenor += metrics.totalMenor;
-    proyeccionPrecioMayor += metrics.totalMayor;
-    proyeccionPrecioFinal += metrics.totalFinal;
 
-    if (p.estado === 'Uso Personal / Regalo') {
-      valorUsoPersonal += metrics.totalFinal;
+    if (p.estado === 'Regalo') {
+      // Los regalos no generan ingreso proyectado ni cobrado; su costo ya está en costoBaseCaja
+      // por lo que descuentan automáticamente en negativo de la Utilidad Neta.
+      costoRegalos += metrics.costoProrrateado;
+      valorRegalosPrecioFinal += metrics.totalFinal;
     } else {
+      proyeccionVentaRapida += metrics.totalVentaRapida;
+      proyeccionFace += metrics.totalFace;
+      proyeccionPrecioMenor += metrics.totalMenor;
+      proyeccionPrecioMayor += metrics.totalMayor;
+      proyeccionPrecioFinal += metrics.totalFinal;
       proyeccionSoloEnVenta += metrics.totalFinal;
+
+      if (p.estado === 'Uso Personal') {
+        valorUsoPersonal += metrics.cobradoRealItem;
+      }
+
+      ingresoCobradoReal += metrics.cobradoRealItem;
+      porCobrarCalle += metrics.porCobrarItem;
     }
 
-    ingresoCobradoReal += metrics.cobradoRealItem;
-    porCobrarCalle += metrics.porCobrarItem;
     conteoPorEstado[p.estado] = (conteoPorEstado[p.estado] ?? 0) + 1;
   }
 
@@ -474,6 +505,8 @@ export function computeBoxSummary(
   proyeccionPrecioFinal = round2(proyeccionPrecioFinal);
   proyeccionSoloEnVenta = round2(proyeccionSoloEnVenta);
   valorUsoPersonal = round2(valorUsoPersonal);
+  costoRegalos = round2(costoRegalos);
+  valorRegalosPrecioFinal = round2(valorRegalosPrecioFinal);
   ingresoCobradoReal = round2(ingresoCobradoReal);
   porCobrarCalle = round2(porCobrarCalle);
 
@@ -512,6 +545,8 @@ export function computeBoxSummary(
     proyeccionPrecioFinal,
     proyeccionSoloEnVenta,
     valorUsoPersonal,
+    costoRegalos,
+    valorRegalosPrecioFinal,
     utilidadNetaProyectada,
     roiProyectadoPct,
     ingresoCobradoReal,
@@ -622,7 +657,7 @@ export function detectPriceAnomalies(
     const metrics = computeProductMetrics(p, box, boxUnits, salesMap);
     const qty = Math.max(1, p.cantidad);
     const costoUnitario = metrics.costoProrrateado / qty;
-    const isPersonal = p.estado === 'Uso Personal / Regalo';
+    const isPersonal = p.estado === 'Uso Personal' || p.estado === 'Regalo';
     const totalFinal = metrics.totalFinal;
     const recommendedUnit =
       costoUnitario > 0 ? Math.max(10, Math.ceil((costoUnitario * 1.35) / 5) * 5) : undefined;

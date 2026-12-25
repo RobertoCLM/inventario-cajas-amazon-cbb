@@ -47,7 +47,8 @@ const STATUS_BADGE_COLORS: Record<ProductStatus, string> = {
   Reservado: 'bg-amber-100 text-amber-800 border-amber-200',
   'Entregado (Pago Parcial)': 'bg-orange-100 text-orange-800 border-orange-200',
   'Vendido (100% pagado)': 'bg-emerald-100 text-emerald-800 border-emerald-200',
-  'Uso Personal / Regalo': 'bg-purple-100 text-purple-800 border-purple-200',
+  'Uso Personal': 'bg-violet-100 text-violet-800 border-violet-200',
+  Regalo: 'bg-rose-100 text-rose-800 border-rose-200',
 };
 
 export const DashboardView: React.FC = () => {
@@ -303,6 +304,20 @@ export const DashboardView: React.FC = () => {
                   {formatBsCompact(kpi.utilidadNetaProyectada)} (ROI {formatPct(kpi.roiProyectadoPct)})
                 </span>
               </p>
+              {(kpi.valorUsoPersonal > 0 || kpi.costoRegalos > 0) && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
+                  {kpi.valorUsoPersonal > 0 && (
+                    <span className="inline-flex items-center rounded-md bg-violet-50 px-2 py-0.5 font-semibold text-violet-800 ring-1 ring-violet-200/80">
+                      Uso Personal (sumado): {formatBsCompact(kpi.valorUsoPersonal)}
+                    </span>
+                  )}
+                  {kpi.costoRegalos > 0 && (
+                    <span className="inline-flex items-center rounded-md bg-rose-50 px-2 py-0.5 font-semibold text-rose-800 ring-1 ring-rose-200/80">
+                      Regalos (descontado): −{formatBsCompact(kpi.costoRegalos)}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Minimalist Pastel Box Selector inside Inicio */}
@@ -512,12 +527,18 @@ export const DashboardView: React.FC = () => {
             {(Object.keys(kpi.conteoPorEstado) as ProductStatus[]).map((st) => {
               const cnt = kpi.conteoPorEstado[st];
               if (cnt === 0) return null;
+              const shortLabel =
+                st === 'Uso Personal'
+                  ? 'Personal'
+                  : st === 'Regalo'
+                    ? 'Regalo'
+                    : st.split(' ')[0];
               return (
                 <span
                   key={st}
                   className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${STATUS_BADGE_COLORS[st]}`}
                 >
-                  {st.split(' ')[0]}: {cnt}
+                  {shortLabel}: {cnt}
                 </span>
               );
             })}
@@ -622,9 +643,18 @@ export const DashboardView: React.FC = () => {
               </p>
             </div>
           </div>
-          <p className="mt-2.5 text-[11px] text-slate-500">
-            Uso Personal / Regalo retenido: <strong>{formatBsCompact(kpi.valorUsoPersonal)}</strong>
-          </p>
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+            <span className="rounded-md bg-violet-50 px-2 py-0.5 font-semibold text-violet-800 ring-1 ring-violet-200/80">
+              Uso Personal (incluido): <strong>{formatBsCompact(kpi.valorUsoPersonal)}</strong>
+              {kpi.conteoPorEstado['Uso Personal'] > 0 ? ` (${kpi.conteoPorEstado['Uso Personal']})` : ''}
+            </span>
+            {kpi.costoRegalos > 0 && (
+              <span className="rounded-md bg-rose-50 px-2 py-0.5 font-semibold text-rose-800 ring-1 ring-rose-200/80">
+                Regalos (costo desc.): <strong>−{formatBsCompact(kpi.costoRegalos)}</strong>
+                {` (${kpi.conteoPorEstado.Regalo})`}
+              </span>
+            )}
+          </div>
         </div>
 
         {/* KPI 6: Utilidad Neta: Real (Vendido) vs. Proyectada (P. Final) */}

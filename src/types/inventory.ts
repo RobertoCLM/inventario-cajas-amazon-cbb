@@ -3,7 +3,8 @@ export type ProductStatus =
   | 'Reservado'
   | 'Entregado (Pago Parcial)'
   | 'Vendido (100% pagado)'
-  | 'Uso Personal / Regalo';
+  | 'Uso Personal'
+  | 'Regalo';
 
 export type PaymentMethod = 'Efectivo' | 'QR' | 'Transferencia';
 
@@ -205,7 +206,12 @@ export interface BoxSummaryKPIs {
   proyeccionPrecioMayor: number;
   proyeccionPrecioFinal: number;
   proyeccionSoloEnVenta: number;
+  /** Monto pagado por el propio dueño en ítems marcados como "Uso Personal" (suma a Vendido y Utilidad Neta) */
   valorUsoPersonal: number;
+  /** Costo prorrateado de ítems marcados como "Regalo" (descuenta en negativo de la Utilidad Neta) */
+  costoRegalos: number;
+  /** Valor referencial P. Final de ítems regalados */
+  valorRegalosPrecioFinal: number;
   /** Regla #2: Ingreso Proyectado Precio Final - Costo Pagado de la Caja */
   utilidadNetaProyectada: number;
   roiProyectadoPct: number;

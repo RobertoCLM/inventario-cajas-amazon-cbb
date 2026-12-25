@@ -546,7 +546,15 @@ export const ProductModal: React.FC<ProductModalProps> = ({
               <select
                 value={estado}
                 disabled={isLinkedToSale}
-                onChange={(e) => setEstado(e.target.value as ProductStatus)}
+                onChange={(e) => {
+                  const next = e.target.value as ProductStatus;
+                  setEstado(next);
+                  if (next === 'Uso Personal' && precioVendidoReal <= 0) {
+                    setPrecioVendidoReal(round2(cantidad * precioFinal));
+                  } else if (next === 'Regalo') {
+                    setPrecioVendidoReal(0);
+                  }
+                }}
                 className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm disabled:opacity-60"
               >
                 {PRODUCT_STATUSES.map((s) => (
@@ -566,9 +574,15 @@ export const ProductModal: React.FC<ProductModalProps> = ({
               <label className="mb-1 block text-xs font-semibold text-slate-700">
                 {estado === 'Reservado' && !isLinkedToSale
                   ? 'Monto de Seña / Reserva (Bs)'
-                  : 'Precio Vendido Real (Bs)'}
+                  : estado === 'Uso Personal'
+                    ? 'Monto Uso Personal (Bs)'
+                    : 'Precio Vendido Real (Bs)'}
               </label>
-              {estado === 'Reservado' && !isLinkedToSale ? (
+              {estado === 'Regalo' ? (
+                <div className="rounded-xl border border-rose-200 bg-rose-50/70 px-3 py-2 text-xs text-rose-800">
+                  <strong>Regalo:</strong> ingreso <strong>Bs 0</strong>. Su costo prorrateado se descuenta automáticamente en negativo de la Utilidad Neta.
+                </div>
+              ) : estado === 'Reservado' && !isLinkedToSale ? (
                 <div className="space-y-2">
                   <div className="grid grid-cols-2 gap-2">
                     <input
@@ -646,6 +660,11 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                         </strong>
                       </p>
                     </div>
+                  )}
+                  {estado === 'Uso Personal' && (
+                    <p className="mt-1 text-[11px] font-medium text-violet-700">
+                      Monto que pagas tú mismo (suma a Utilidad Neta bajo etiqueta <strong>Personal</strong>).
+                    </p>
                   )}
                   {precioVendidoReal > 0 && estado === 'Disponible' && (
                     <p className="mt-1 text-[11px] font-semibold text-amber-700">
@@ -727,7 +746,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
               </div>
 
               {/* Live preview of what will happen in Ventas y Abonos */}
-              {compradorNombre.trim() && estado !== 'Disponible' && estado !== 'Uso Personal / Regalo' && (
+              {compradorNombre.trim() && estado !== 'Disponible' && estado !== 'Uso Personal' && estado !== 'Regalo' && (
                 <div className="space-y-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] text-emerald-900">
                   {linkedSale ? (
                     <p>

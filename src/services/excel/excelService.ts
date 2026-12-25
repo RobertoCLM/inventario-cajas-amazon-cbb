@@ -593,7 +593,7 @@ export async function importExcelWorkbook(
       const precioVendidoReal = round2(colPVendido !== -1 ? toNum(row[colPVendido]) : 0);
       const fotoNombre = colFoto !== -1 ? toStr(row[colFoto]) : '';
 
-      if (rawStatus === 'Uso Personal / Regalo' && precioVendidoReal > 0) {
+      if (rawStatus === 'Regalo' && precioVendidoReal > 0) {
         personalWithSoldWarningCount++;
       }
 
@@ -678,9 +678,9 @@ export async function importExcelWorkbook(
       id: createId('aud'),
       timestamp: new Date().toISOString(),
       tipo: 'advertencia',
-      mensaje: `${personalWithSoldWarningCount} ítem(s) en ${box.codigo} tienen estado "Uso Personal / Regalo" con monto en Precio Vendido Real.`,
+      mensaje: `${personalWithSoldWarningCount} ítem(s) en ${box.codigo} tienen estado "Regalo" con monto en Precio Vendido Real.`,
       detalle:
-        'Se mantuvo el estado "Uso Personal / Regalo" y NO se suma a Ingreso Cobrado Real. Puedes editarlo si fue vendido.',
+        'Se mantuvo el estado "Regalo" y el monto vendido se fijó en Bs 0 (descuenta su costo prorrateado en negativo).',
     });
   }
 
@@ -741,7 +741,8 @@ export function buildInventoryExcelBlob(params: {
     ['Total de Ítems:', summary.totalItems, 'ROI Proyectado (%):', `${summary.roiProyectadoPct}%`],
     ['Total de Unidades:', summary.totalUnidades, 'Ingreso Cobrado Real en Mano (Bs):', summary.ingresoCobradoReal],
     ['Costo Promedio Unitario Prorrateado (Bs):', summary.costoUnitarioPromedio, 'Por Cobrar en la Calle / Saldos (Bs):', summary.porCobrarCalle],
-    ['Valor Retenido Uso Personal / Regalo (Bs):', summary.valorUsoPersonal, '% Recuperación Real de la Caja:', `${summary.porcentajeRecuperacionReal}%`],
+    ['Valor Uso Personal (Incluido en Vendido, Bs):', summary.valorUsoPersonal, '% Recuperación Real de la Caja:', `${summary.porcentajeRecuperacionReal}%`],
+    ['Costo de Regalos Descontado (Bs):', round2(-summary.costoRegalos), 'Valor P. Final Regalos (Bs):', summary.valorRegalosPrecioFinal],
   ];
   const wsResumen = XLSX.utils.aoa_to_sheet(resumenRows);
   wsResumen['!cols'] = [{ wch: 40 }, { wch: 24 }, { wch: 44 }, { wch: 20 }];
