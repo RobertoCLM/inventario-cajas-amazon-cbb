@@ -42,14 +42,18 @@ import {
 import {
   buildSharedInviteUrl,
   clearPersistedGoogleSession,
+  downloadDriveBackupRevision,
   downloadDriveFileBlob,
   DriveFileItem,
+  DriveRevisionSummary,
   formatDriveErrorMessage,
   getLastGoogleEmail,
   GoogleSession,
+  listDriveBackupRevisions,
   listDriveFolderFiles,
   loadAppStateFromDrive,
   loadPersistedGoogleSession,
+  loadRecoveryDataFromGoogleSheets,
   parseSharedInviteFromHash,
   revokeGoogleSession,
   saveAppStateToDrive,
@@ -292,6 +296,13 @@ interface InventoryContextValue {
   syncAllPhotosToDrive: () => Promise<void>;
   saveBackupToDrive: () => Promise<void>;
   restoreBackupFromDrive: () => Promise<void>;
+  fetchDriveBackupRevisions: () => Promise<DriveRevisionSummary[]>;
+  restoreFromDriveRevision: (
+    fileId: string,
+    revisionId: string,
+    mode: 'merge_keep_new_boxes' | 'full_replace'
+  ) => Promise<boolean>;
+  restoreFromGoogleSheets: (spreadsheetIdOverride?: string) => Promise<boolean>;
   syncGoogleSheets: () => Promise<void>;
 
   // Cloud config & backup
@@ -371,6 +382,10 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   );
   const [lastGoogleEmail, setLastGoogleEmail] = useState<string | null>(() => getLastGoogleEmail());
   const restoredDriveCheckedRef = useRef(false);
+  const initialDriveSyncReadyRef = useRef<boolean>(!loadPersistedGoogleSession());
+  const [initialDriveSyncReady, setInitialDriveSyncReady] = useState<boolean>(
+    () => !loadPersistedGoogleSession()
+  );
   const [isGoogleBusy, setIsGoogleBusy] = useState(false);
   const [driveAutoSyncStatus, setDriveAutoSyncStatus] = useState<
     'idle' | 'saving' | 'pulling' | 'synced' | 'error'
@@ -602,14 +617,33 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
                 const refreshedCaja01Products = imported.products.map((p) => {
                   const prevProd = prevByCode.get(p.codigo.toUpperCase());
+                  const hasLiveSaleState = Boolean(
+                    prevProd &&
+                      (prevProd.ventaId ||
+                        prevProd.estado !== 'Disponible' ||
+                        prevProd.precioVendidoReal > 0 ||
+                        prevProd.compradorNombre)
+                  );
                   return {
                     ...p,
                     id: prevProd?.id ?? p.id,
                     boxId: targetBoxId,
                     ventaId: prevProd?.ventaId ?? null,
+                    estado: hasLiveSaleState && prevProd ? prevProd.estado : p.estado,
+                    precioVendidoReal:
+                      hasLiveSaleState && prevProd
+                        ? prevProd.precioVendidoReal
+                        : p.precioVendidoReal,
+                    compradorNombre: prevProd?.compradorNombre,
+                    compradorTelefono: prevProd?.compradorTelefono,
+                    montoPagadoParcial: prevProd?.montoPagadoParcial,
+                    fechaPagoParcial: prevProd?.fechaPagoParcial,
+                    montoSena: prevProd?.montoSena,
+                    fechaSena: prevProd?.fechaSena,
                     publicado: prevProd?.publicado,
                     fechaPublicacion: prevProd?.fechaPublicacion,
-                    updatedAt: new Date().toISOString(),
+                    // Deterministic seed timestamp so untouched rows never override newer Drive edits
+                    updatedAt: prevProd?.updatedAt ?? '2026-01-01T00:00:00.000Z',
                   };
                 });
 
@@ -714,7 +748,8 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                     return {
                       ...p,
                       boxId: targetBoxId,
-                      updatedAt: new Date().toISOString(),
+                      // Deterministic seed timestamp so a second device migrating later never beats newer edits
+                      updatedAt: '2026-12-25T16:00:00.000Z',
                     };
                   }
                   const hasLiveSaleState =
@@ -739,7 +774,9 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                     fechaSena: prevProd.fechaSena,
                     publicado: prevProd.publicado,
                     fechaPublicacion: prevProd.fechaPublicacion,
-                    updatedAt: new Date().toISOString(),
+                    updatedAt: hasLiveSaleState
+                      ? prevProd.updatedAt || '2026-12-25T16:00:00.000Z'
+                      : '2026-12-25T16:00:00.000Z',
                   };
                 });
 
@@ -846,7 +883,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   // Automatic debounced save to Google Drive (fast 800ms) with smart 2-user merge before writing
   useEffect(() => {
-    if (!hydratedRef.current) return;
+    if (!hydratedRef.current || !initialDriveSyncReadyRef.current) return;
     if (!googleSession || !googleSession.respaldosFolderId) return;
     if (!state.cloudConfig.autoSyncDrive) return;
     if (Date.now() > googleSession.expiresAt) return;
@@ -889,34 +926,55 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           },
         };
 
-        // Smart 2-user protection: check if remote Drive file changed since our last sync and merge safely
+        // Smart 2-user protection: ALWAYS inspect remote Drive before writing (never skip when lastRemoteModifiedRef is empty)
         const remote = await loadAppStateFromDrive(
           googleSession.accessToken,
           googleSession.respaldosFolderId!
         );
-        if (
-          remote &&
-          remote.modifiedTime &&
-          lastRemoteModifiedRef.current &&
-          remote.modifiedTime !== lastRemoteModifiedRef.current
-        ) {
+        if (remote) {
           const parsedRemote = JSON.parse(remote.jsonText) as AppState;
-          const { merged, hadRemoteChanges } = mergeAppStates(stateToSave, parsedRemote);
-          stateToSave = {
-            ...merged,
-            updatedAt: nowIso,
-            updatedBy: googleSession.user.email,
-          };
-          if (hadRemoteChanges) {
+          const remoteChangedOrUnknown =
+            !lastRemoteModifiedRef.current ||
+            !remote.modifiedTime ||
+            remote.modifiedTime !== lastRemoteModifiedRef.current;
+
+          if (remoteChangedOrUnknown) {
+            const { merged, hadRemoteChanges } = mergeAppStates(stateToSave, parsedRemote);
+            stateToSave = {
+              ...merged,
+              updatedAt: nowIso,
+              updatedBy: googleSession.user.email,
+            };
+            if (hadRemoteChanges) {
+              suppressAutoSaveRef.current = true;
+              setState(stateToSave);
+              pushToast({
+                type: 'info',
+                title: 'Cambios combinados automáticamente con Drive',
+                detail: parsedRemote.updatedBy
+                  ? `Se integraron cambios recientes de ${parsedRemote.updatedBy} sin sobrescribir.`
+                  : 'Se integraron cambios recientes del otro dispositivo.',
+              });
+            }
+          }
+
+          // Anti-wipe circuit breaker: never allow auto-save to wipe all remote sales unless explicitly deleted
+          const localDeletedSales = new Set(stateToSave.deletedIds?.sales ?? []);
+          const survivingRemoteSales = (parsedRemote.sales ?? []).filter(
+            (s) => !localDeletedSales.has(s.id)
+          );
+          if (survivingRemoteSales.length > 0 && stateToSave.sales.length === 0) {
+            const recovered = mergeAppStates(stateToSave, parsedRemote).merged;
             suppressAutoSaveRef.current = true;
-            setState(stateToSave);
+            setState(recovered);
+            if (remote.modifiedTime) lastRemoteModifiedRef.current = remote.modifiedTime;
+            setDriveAutoSyncStatus('synced');
             pushToast({
-              type: 'info',
-              title: 'Cambios combinados automáticamente con Drive',
-              detail: parsedRemote.updatedBy
-                ? `Se integraron cambios recientes de ${parsedRemote.updatedBy} sin sobrescribir.`
-                : 'Se integraron cambios recientes del otro dispositivo.',
+              type: 'warning',
+              title: 'Protección anti-borrado activada',
+              detail: `Se evitó sobrescribir ${survivingRemoteSales.length} venta(s) de Drive y se restauraron localmente.`,
             });
+            return;
           }
         }
 
@@ -952,6 +1010,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
   }, [
     googleSession,
+    initialDriveSyncReady,
     pushToast,
     state.boxes,
     state.clients,
@@ -1015,6 +1074,8 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               new Set([...(prev.deletedIds?.products ?? []), ...Array.from(removedProductIds)])
             ),
             sales: prev.deletedIds?.sales ?? [],
+            payments: prev.deletedIds?.payments ?? [],
+            clients: prev.deletedIds?.clients ?? [],
           },
         };
       });
@@ -1127,6 +1188,8 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             boxes: prev.deletedIds?.boxes ?? [],
             products: Array.from(new Set([...(prev.deletedIds?.products ?? []), productId])),
             sales: prev.deletedIds?.sales ?? [],
+            payments: prev.deletedIds?.payments ?? [],
+            clients: prev.deletedIds?.clients ?? [],
           },
         };
       });
@@ -3281,6 +3344,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             products: prev.deletedIds?.products ?? [],
             sales: Array.from(new Set([...(prev.deletedIds?.sales ?? []), saleId])),
             payments: prev.deletedIds?.payments ?? [],
+            clients: prev.deletedIds?.clients ?? [],
           },
         };
       });
@@ -3543,7 +3607,6 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             session.respaldosFolderId
           );
           const localState = stateRef.current;
-          const localTime = Date.parse(localState.updatedAt || localState.cloudConfig.lastLocalSaveAt || '0') || 0;
 
           if (remote) {
             if (remote.modifiedTime) lastRemoteModifiedRef.current = remote.modifiedTime;
@@ -3570,15 +3633,23 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           } else {
             // First time connecting -> create initial cloud database file in Drive
             const nowIso = new Date().toISOString();
-            await saveAppStateToDrive(session.accessToken, session.respaldosFolderId, {
-              ...localState,
-              updatedAt: nowIso,
-              updatedBy: session.user.email,
-            });
+            const uploaded = await saveAppStateToDrive(
+              session.accessToken,
+              session.respaldosFolderId,
+              {
+                ...localState,
+                updatedAt: nowIso,
+                updatedBy: session.user.email,
+              }
+            );
+            if (uploaded.modifiedTime) lastRemoteModifiedRef.current = uploaded.modifiedTime;
             lastSavedSignatureRef.current = JSON.stringify({
               boxes: localState.boxes,
               products: localState.products,
               sales: localState.sales,
+              clients: localState.clients ?? [],
+              deletedIds: localState.deletedIds,
+              paymentQrs: localState.cloudConfig.paymentQrs ?? [],
             });
             setState((prev) => ({
               ...prev,
@@ -3631,6 +3702,8 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           ),
         });
       } finally {
+        initialDriveSyncReadyRef.current = true;
+        setInitialDriveSyncReady(true);
         setIsGoogleBusy(false);
       }
     },
@@ -3700,6 +3773,11 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           setDriveAutoSyncStatus('idle');
         } else {
           setDriveAutoSyncStatus('error');
+        }
+      } finally {
+        if (!cancelled) {
+          initialDriveSyncReadyRef.current = true;
+          setInitialDriveSyncReady(true);
         }
       }
     })();
@@ -3909,15 +3987,46 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (!session?.respaldosFolderId) return;
     setIsGoogleBusy(true);
     try {
-      await saveAppStateToDrive(session.accessToken, session.respaldosFolderId, state);
+      const nowIso = new Date().toISOString();
+      let stateToSave: AppState = {
+        ...stateRef.current,
+        updatedAt: nowIso,
+        updatedBy: session.user.email,
+      };
+      const remote = await loadAppStateFromDrive(session.accessToken, session.respaldosFolderId);
+      if (remote) {
+        const parsedRemote = JSON.parse(remote.jsonText) as AppState;
+        const { merged, hadRemoteChanges } = mergeAppStates(stateToSave, parsedRemote);
+        stateToSave = { ...merged, updatedAt: nowIso, updatedBy: session.user.email };
+        if (hadRemoteChanges) {
+          suppressAutoSaveRef.current = true;
+          setState(stateToSave);
+        }
+      }
+      const uploaded = await saveAppStateToDrive(
+        session.accessToken,
+        session.respaldosFolderId,
+        stateToSave
+      );
+      if (uploaded.modifiedTime) {
+        lastRemoteModifiedRef.current = uploaded.modifiedTime;
+      }
+      lastSavedSignatureRef.current = JSON.stringify({
+        boxes: stateToSave.boxes,
+        products: stateToSave.products,
+        sales: stateToSave.sales,
+        clients: stateToSave.clients ?? [],
+        deletedIds: stateToSave.deletedIds,
+        paymentQrs: stateToSave.cloudConfig.paymentQrs ?? [],
+      });
       setState((prev) => ({
         ...prev,
-        cloudConfig: { ...prev.cloudConfig, lastCloudSyncAt: new Date().toISOString() },
+        cloudConfig: { ...prev.cloudConfig, lastCloudSyncAt: nowIso },
       }));
       pushToast({
         type: 'success',
         title: 'Respaldo guardado en Google Drive',
-        detail: 'Ya puedes cargarlo desde tu celular o PC en Respaldos/cajas_amazon_cbb_sync.json',
+        detail: 'Combinado de forma segura en Respaldos/cajas_amazon_cbb_sync.json',
       });
     } catch (err) {
       pushToast({
@@ -3928,7 +4037,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     } finally {
       setIsGoogleBusy(false);
     }
-  }, [ensureActiveGoogleSession, pushToast, state]);
+  }, [ensureActiveGoogleSession, pushToast]);
 
   const restoreBackupFromDrive = useCallback(async () => {
     const session = ensureActiveGoogleSession();
@@ -3944,19 +4053,29 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         });
         return;
       }
+      if (remote.modifiedTime) lastRemoteModifiedRef.current = remote.modifiedTime;
       const parsed = JSON.parse(remote.jsonText) as AppState;
       const synced = syncProductsAndSales(parsed.products ?? [], parsed.sales ?? []);
-      suppressAutoSaveRef.current = true;
-      setState((prev) => ({
+      const restoredState: AppState = {
         ...EMPTY_APP_STATE,
         ...parsed,
         cloudConfig: {
-          ...prev.cloudConfig,
+          ...stateRef.current.cloudConfig,
           lastCloudSyncAt: new Date().toISOString(),
         },
         products: synced.products,
         sales: synced.sales,
-      }));
+      };
+      suppressAutoSaveRef.current = true;
+      lastSavedSignatureRef.current = JSON.stringify({
+        boxes: restoredState.boxes,
+        products: restoredState.products,
+        sales: restoredState.sales,
+        clients: restoredState.clients ?? [],
+        deletedIds: restoredState.deletedIds,
+        paymentQrs: restoredState.cloudConfig.paymentQrs ?? [],
+      });
+      setState(restoredState);
       pushToast({
         type: 'success',
         title: 'Datos restaurados desde Google Drive',
@@ -3972,6 +4091,488 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setIsGoogleBusy(false);
     }
   }, [ensureActiveGoogleSession, pushToast]);
+
+  const fetchDriveBackupRevisions = useCallback(async (): Promise<DriveRevisionSummary[]> => {
+    const session = ensureActiveGoogleSession();
+    if (!session?.respaldosFolderId) return [];
+    setIsGoogleBusy(true);
+    try {
+      const revs = await listDriveBackupRevisions(
+        session.accessToken,
+        session.respaldosFolderId,
+        25
+      );
+      if (revs.length === 0) {
+        pushToast({
+          type: 'warning',
+          title: 'No se encontraron revisiones anteriores en Drive',
+          detail: 'Verifica si el archivo existe en la Papelera de Drive o usa Recuperar desde Google Sheets.',
+        });
+      }
+      return revs;
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Error leyendo historial de versiones de Drive',
+        detail: formatDriveErrorMessage(err, 'Intenta nuevamente.'),
+      });
+      return [];
+    } finally {
+      setIsGoogleBusy(false);
+    }
+  }, [ensureActiveGoogleSession, pushToast]);
+
+  const restoreFromDriveRevision = useCallback(
+    async (
+      fileId: string,
+      revisionId: string,
+      mode: 'merge_keep_new_boxes' | 'full_replace'
+    ): Promise<boolean> => {
+      const session = ensureActiveGoogleSession();
+      if (!session?.respaldosFolderId) return false;
+      setIsGoogleBusy(true);
+      try {
+        const parsedRev = await downloadDriveBackupRevision(
+          session.accessToken,
+          fileId,
+          revisionId
+        );
+        const nowIso = new Date().toISOString();
+        let nextState: AppState;
+
+        if (mode === 'full_replace') {
+          const synced = syncProductsAndSales(parsedRev.products ?? [], parsedRev.sales ?? []);
+          const clientMap = new Map<string, ClientRecord>();
+          for (const c of parsedRev.clients ?? []) {
+            if (c.nombre?.trim()) clientMap.set(c.nombre.trim().toLowerCase(), c);
+          }
+          for (const s of synced.sales) {
+            const name = s.cliente?.trim();
+            if (name && !clientMap.has(name.toLowerCase())) {
+              clientMap.set(name.toLowerCase(), {
+                id: createId('cli'),
+                nombre: name,
+                telefono: s.telefono || '',
+                updatedAt: nowIso,
+              });
+            }
+          }
+          for (const p of synced.products) {
+            const name = p.compradorNombre?.trim();
+            if (name && !clientMap.has(name.toLowerCase())) {
+              clientMap.set(name.toLowerCase(), {
+                id: createId('cli'),
+                nombre: name,
+                telefono: p.compradorTelefono || '',
+                updatedAt: nowIso,
+              });
+            }
+          }
+
+          nextState = {
+            ...EMPTY_APP_STATE,
+            ...parsedRev,
+            updatedAt: nowIso,
+            updatedBy: session.user.email,
+            products: synced.products,
+            sales: synced.sales,
+            clients: Array.from(clientMap.values()),
+            deletedIds: { boxes: [], products: [], sales: [], payments: [], clients: [] },
+            cloudConfig: {
+              ...stateRef.current.cloudConfig,
+              ...parsedRev.cloudConfig,
+              googleClientId: stateRef.current.cloudConfig.googleClientId,
+              driveFolderId: session.rootFolderId ?? stateRef.current.cloudConfig.driveFolderId,
+              lastCloudSyncAt: nowIso,
+              lastSyncedByEmail: session.user.email,
+            },
+          };
+        } else {
+          // Recommended: restore ALL CAJA-01 products, sales, abonos & clients while keeping new Cajas 02, 03, 04
+          const curr = stateRef.current;
+          const currBoxCodeById = new Map(curr.boxes.map((b) => [b.id, b.codigo.toUpperCase()]));
+          const revBoxCodeById = new Map(
+            (parsedRev.boxes ?? []).map((b) => [b.id, b.codigo.toUpperCase()])
+          );
+          const currCaja01 = curr.boxes.find(
+            (b) => b.codigo.toUpperCase() === 'CAJA-01' || b.id === 'box-caja-01'
+          );
+          const revCaja01 = (parsedRev.boxes ?? []).find(
+            (b) => b.codigo.toUpperCase() === 'CAJA-01' || b.id === 'box-caja-01'
+          );
+          const currCaja01Id = currCaja01?.id ?? revCaja01?.id ?? 'box-caja-01';
+          const revCaja01Id = revCaja01?.id ?? currCaja01Id;
+
+          const currCaja01ByCode = new Map(
+            curr.products
+              .filter((p) => p.boxId === currCaja01Id)
+              .map((p) => [p.codigo.toUpperCase(), p])
+          );
+          const productIdRemap = new Map<string, string>();
+          const restoredCaja01Products: Product[] = [];
+
+          for (const rp of parsedRev.products ?? []) {
+            const isRevCaja01 =
+              rp.boxId === revCaja01Id || revBoxCodeById.get(rp.boxId) === 'CAJA-01';
+            if (!isRevCaja01) continue;
+            const currMatch = currCaja01ByCode.get(rp.codigo.toUpperCase());
+            const restoredId = rp.id || currMatch?.id || createId('prod');
+            if (currMatch && currMatch.id !== restoredId) {
+              productIdRemap.set(currMatch.id, restoredId);
+            }
+            restoredCaja01Products.push({
+              ...rp,
+              id: restoredId,
+              boxId: currCaja01Id,
+              fotoKey: rp.fotoKey || currMatch?.fotoKey,
+              fotoNombre: rp.fotoNombre || currMatch?.fotoNombre,
+              updatedAt: nowIso,
+            });
+          }
+
+          // Keep any brand-new CAJA-01 items added locally if not in revision
+          const restoredCodes = new Set(
+            restoredCaja01Products.map((p) => p.codigo.toUpperCase())
+          );
+          for (const cp of currCaja01ByCode.values()) {
+            if (!restoredCodes.has(cp.codigo.toUpperCase())) {
+              restoredCaja01Products.push(cp);
+            }
+          }
+
+          // Index revision products for non-CAJA-01 boxes by (boxCode::codigo) to preserve any live sales
+          const revOtherLiveByKey = new Map<string, Product>();
+          for (const rp of parsedRev.products ?? []) {
+            const bCode = revBoxCodeById.get(rp.boxId) || '';
+            if (!bCode || bCode === 'CAJA-01') continue;
+            const hasLive =
+              Boolean(rp.ventaId) ||
+              rp.estado !== 'Disponible' ||
+              rp.precioVendidoReal > 0 ||
+              Boolean(rp.compradorNombre?.trim());
+            if (hasLive) {
+              revOtherLiveByKey.set(`${bCode}::${rp.codigo.toUpperCase()}`, rp);
+            }
+          }
+
+          const preservedOtherProducts = curr.products
+            .filter((p) => p.boxId !== currCaja01Id)
+            .map((cp) => {
+              const bCode = currBoxCodeById.get(cp.boxId) || '';
+              const revLive = revOtherLiveByKey.get(`${bCode}::${cp.codigo.toUpperCase()}`);
+              if (!revLive) return cp;
+              if (revLive.id !== cp.id) {
+                productIdRemap.set(revLive.id, cp.id);
+              }
+              const currHasLive =
+                Boolean(cp.ventaId) ||
+                cp.estado !== 'Disponible' ||
+                cp.precioVendidoReal > 0 ||
+                Boolean(cp.compradorNombre?.trim());
+              if (currHasLive) return cp;
+              return {
+                ...cp,
+                ventaId: revLive.ventaId ?? cp.ventaId,
+                estado: revLive.estado,
+                precioVendidoReal: revLive.precioVendidoReal,
+                compradorNombre: revLive.compradorNombre,
+                compradorTelefono: revLive.compradorTelefono,
+                montoPagadoParcial: revLive.montoPagadoParcial,
+                fechaPagoParcial: revLive.fechaPagoParcial,
+                montoSena: revLive.montoSena,
+                fechaSena: revLive.fechaSena,
+                updatedAt: nowIso,
+              };
+            });
+
+          const mergedProductsRaw =
+            restoredCaja01Products.length > 0
+              ? [...restoredCaja01Products, ...preservedOtherProducts]
+              : curr.products;
+
+          // Remap & merge sales (uniting abonos by id)
+          const saleMap = new Map<string, Sale>();
+          for (const cs of curr.sales) {
+            saleMap.set(cs.id, cs);
+          }
+          for (const rs of parsedRev.sales ?? []) {
+            const remappedItems: SaleItem[] = (rs.items ?? []).map((it) => ({
+              ...it,
+              boxId: it.boxId === revCaja01Id ? currCaja01Id : it.boxId,
+              productId: productIdRemap.get(it.productId) ?? it.productId,
+            }));
+            const remappedBoxId = rs.boxId === revCaja01Id ? currCaja01Id : rs.boxId;
+            const existing = saleMap.get(rs.id);
+            if (!existing) {
+              saleMap.set(
+                rs.id,
+                recalculateSale({
+                  ...rs,
+                  boxId: remappedBoxId,
+                  items: remappedItems,
+                  updatedAt: nowIso,
+                })
+              );
+            } else {
+              const abMap = new Map<string, PaymentRecord>();
+              for (const ab of existing.abonos ?? []) abMap.set(ab.id, ab);
+              for (const ab of rs.abonos ?? []) abMap.set(ab.id, ab);
+              saleMap.set(
+                rs.id,
+                recalculateSale({
+                  ...existing,
+                  ...rs,
+                  boxId: remappedBoxId,
+                  items: remappedItems.length > 0 ? remappedItems : existing.items,
+                  abonos: Array.from(abMap.values()).sort((a, b) => a.fecha.localeCompare(b.fecha)),
+                  updatedAt: nowIso,
+                })
+              );
+            }
+          }
+
+          const synced = syncProductsAndSales(mergedProductsRaw, Array.from(saleMap.values()));
+
+          // Rebuild clients directory from current + revision + every buyer in sales/products
+          const clientMap = new Map<string, ClientRecord>();
+          for (const c of curr.clients ?? []) {
+            if (c.nombre?.trim()) clientMap.set(c.nombre.trim().toLowerCase(), c);
+          }
+          for (const c of parsedRev.clients ?? []) {
+            const key = c.nombre?.trim().toLowerCase();
+            if (key && !clientMap.has(key)) {
+              clientMap.set(key, { ...c, updatedAt: nowIso });
+            }
+          }
+          for (const s of synced.sales) {
+            const name = s.cliente?.trim();
+            if (name && !clientMap.has(name.toLowerCase())) {
+              clientMap.set(name.toLowerCase(), {
+                id: createId('cli'),
+                nombre: name,
+                telefono: s.telefono || '',
+                updatedAt: nowIso,
+              });
+            }
+          }
+          for (const p of synced.products) {
+            const name = p.compradorNombre?.trim();
+            if (name && !clientMap.has(name.toLowerCase())) {
+              clientMap.set(name.toLowerCase(), {
+                id: createId('cli'),
+                nombre: name,
+                telefono: p.compradorTelefono || '',
+                updatedAt: nowIso,
+              });
+            }
+          }
+
+          // Remove recovered IDs from deletedIds so future merges never re-delete them
+          const recoveredSaleIds = new Set(synced.sales.map((s) => s.id));
+          const recoveredProdIds = new Set(synced.products.map((p) => p.id));
+          const recoveredClientIds = new Set(Array.from(clientMap.values()).map((c) => c.id));
+
+          nextState = {
+            ...curr,
+            updatedAt: nowIso,
+            updatedBy: session.user.email,
+            boxes: curr.boxes.some(
+              (b) => b.id === currCaja01Id || b.codigo.toUpperCase() === 'CAJA-01'
+            )
+              ? curr.boxes
+              : revCaja01
+                ? [revCaja01, ...curr.boxes]
+                : curr.boxes,
+            products: synced.products,
+            sales: synced.sales,
+            clients: Array.from(clientMap.values()),
+            deletedIds: {
+              boxes: curr.deletedIds?.boxes ?? [],
+              products: (curr.deletedIds?.products ?? []).filter((id) => !recoveredProdIds.has(id)),
+              sales: (curr.deletedIds?.sales ?? []).filter((id) => !recoveredSaleIds.has(id)),
+              payments: curr.deletedIds?.payments ?? [],
+              clients: (curr.deletedIds?.clients ?? []).filter((id) => !recoveredClientIds.has(id)),
+            },
+            cloudConfig: {
+              ...curr.cloudConfig,
+              lastCloudSyncAt: nowIso,
+              lastSyncedByEmail: session.user.email,
+            },
+          };
+        }
+
+        const uploaded = await saveAppStateToDrive(
+          session.accessToken,
+          session.respaldosFolderId,
+          nextState
+        );
+        if (uploaded.modifiedTime) {
+          lastRemoteModifiedRef.current = uploaded.modifiedTime;
+        }
+        lastSavedSignatureRef.current = JSON.stringify({
+          boxes: nextState.boxes,
+          products: nextState.products,
+          sales: nextState.sales,
+          clients: nextState.clients ?? [],
+          deletedIds: nextState.deletedIds,
+          paymentQrs: nextState.cloudConfig.paymentQrs ?? [],
+        });
+        suppressAutoSaveRef.current = true;
+        setState(nextState);
+        setDriveAutoSyncStatus('synced');
+
+        pushToast({
+          type: 'success',
+          title:
+            mode === 'full_replace'
+              ? 'Respaldo completo restaurado y guardado en Drive'
+              : 'Ventas, Clientes y Caja 01 recuperados con éxito',
+          detail: `${nextState.sales.length} ventas • ${nextState.clients?.length ?? 0} clientes • ${nextState.products.length} productos sincronizados en la nube.`,
+        });
+        return true;
+      } catch (err) {
+        pushToast({
+          type: 'error',
+          title: 'Error restaurando copia desde Drive',
+          detail: formatDriveErrorMessage(err, 'Intenta nuevamente.'),
+        });
+        return false;
+      } finally {
+        setIsGoogleBusy(false);
+      }
+    },
+    [ensureActiveGoogleSession, pushToast]
+  );
+
+  const restoreFromGoogleSheets = useCallback(
+    async (spreadsheetIdOverride?: string): Promise<boolean> => {
+      const session = ensureActiveGoogleSession();
+      if (!session) return false;
+      const targetSheetId = (spreadsheetIdOverride ?? stateRef.current.cloudConfig.spreadsheetId).trim();
+      if (!targetSheetId) {
+        pushToast({
+          type: 'warning',
+          title: 'Falta el Google Spreadsheet ID',
+          detail: 'Ingresa el ID de tu hoja de Google Sheets en la configuración.',
+        });
+        return false;
+      }
+      setIsGoogleBusy(true);
+      try {
+        const recovered = await loadRecoveryDataFromGoogleSheets(
+          session.accessToken,
+          targetSheetId
+        );
+        const curr = stateRef.current;
+        const nowIso = new Date().toISOString();
+
+        const saleMap = new Map<string, Sale>(curr.sales.map((s) => [s.id, s]));
+        for (const rs of recovered.sales) {
+          if (!saleMap.has(rs.id)) {
+            saleMap.set(rs.id, rs);
+          } else {
+            const ex = saleMap.get(rs.id)!;
+            const abMap = new Map<string, PaymentRecord>();
+            for (const ab of ex.abonos) abMap.set(ab.id, ab);
+            for (const ab of rs.abonos) abMap.set(ab.id, ab);
+            saleMap.set(
+              rs.id,
+              recalculateSale({
+                ...ex,
+                abonos: Array.from(abMap.values()).sort((a, b) => a.fecha.localeCompare(b.fecha)),
+                updatedAt: nowIso,
+              })
+            );
+          }
+        }
+
+        const snapByKey = new Map(
+          recovered.productSnapshots.map((sn) => [
+            `${sn.boxId}::${sn.codigo.toUpperCase()}`,
+            sn,
+          ])
+        );
+        const mergedProducts = curr.products.map((p) => {
+          const snap = snapByKey.get(`${p.boxId}::${p.codigo.toUpperCase()}`);
+          if (!snap) return p;
+          if (p.estado !== 'Disponible' || p.ventaId) return p;
+          if (snap.estado === 'Disponible' && !snap.ventaId && snap.precioVendidoReal <= 0) {
+            return p;
+          }
+          return {
+            ...p,
+            estado: (snap.estado as ProductStatus) || p.estado,
+            precioVendidoReal: snap.precioVendidoReal || p.precioVendidoReal,
+            ventaId: snap.ventaId ?? p.ventaId,
+            updatedAt: nowIso,
+          };
+        });
+
+        const synced = syncProductsAndSales(mergedProducts, Array.from(saleMap.values()));
+
+        const clientMap = new Map<string, ClientRecord>();
+        for (const c of curr.clients ?? []) {
+          if (c.nombre?.trim()) clientMap.set(c.nombre.trim().toLowerCase(), c);
+        }
+        for (const c of recovered.clients) {
+          const key = c.nombre.trim().toLowerCase();
+          if (key && !clientMap.has(key)) clientMap.set(key, c);
+        }
+
+        const recoveredSaleIds = new Set(synced.sales.map((s) => s.id));
+        const nextState: AppState = {
+          ...curr,
+          updatedAt: nowIso,
+          updatedBy: session.user.email,
+          products: synced.products,
+          sales: synced.sales,
+          clients: Array.from(clientMap.values()),
+          deletedIds: {
+            boxes: curr.deletedIds?.boxes ?? [],
+            products: curr.deletedIds?.products ?? [],
+            sales: (curr.deletedIds?.sales ?? []).filter((id) => !recoveredSaleIds.has(id)),
+            payments: curr.deletedIds?.payments ?? [],
+            clients: curr.deletedIds?.clients ?? [],
+          },
+        };
+
+        if (session.respaldosFolderId) {
+          const uploaded = await saveAppStateToDrive(
+            session.accessToken,
+            session.respaldosFolderId,
+            nextState
+          );
+          if (uploaded.modifiedTime) lastRemoteModifiedRef.current = uploaded.modifiedTime;
+        }
+        lastSavedSignatureRef.current = JSON.stringify({
+          boxes: nextState.boxes,
+          products: nextState.products,
+          sales: nextState.sales,
+          clients: nextState.clients ?? [],
+          deletedIds: nextState.deletedIds,
+          paymentQrs: nextState.cloudConfig.paymentQrs ?? [],
+        });
+        suppressAutoSaveRef.current = true;
+        setState(nextState);
+        pushToast({
+          type: 'success',
+          title: 'Datos recuperados desde Google Sheets',
+          detail: `${recovered.sales.length} ventas y ${recovered.clients.length} clientes integrados sin borrar Cajas 02–04.`,
+        });
+        return true;
+      } catch (err) {
+        pushToast({
+          type: 'error',
+          title: 'Error recuperando desde Google Sheets',
+          detail: formatDriveErrorMessage(err, 'Verifica el Spreadsheet ID y permisos.'),
+        });
+        return false;
+      } finally {
+        setIsGoogleBusy(false);
+      }
+    },
+    [ensureActiveGoogleSession, pushToast]
+  );
 
   const syncGoogleSheets = useCallback(async () => {
     const session = ensureActiveGoogleSession();
@@ -4147,6 +4748,9 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       syncAllPhotosToDrive,
       saveBackupToDrive,
       restoreBackupFromDrive,
+      fetchDriveBackupRevisions,
+      restoreFromDriveRevision,
+      restoreFromGoogleSheets,
       syncGoogleSheets,
       updateCloudConfig,
       exportJsonBackup,
@@ -4216,6 +4820,9 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       syncAllPhotosToDrive,
       saveBackupToDrive,
       restoreBackupFromDrive,
+      fetchDriveBackupRevisions,
+      restoreFromDriveRevision,
+      restoreFromGoogleSheets,
       syncGoogleSheets,
       updateCloudConfig,
       exportJsonBackup,

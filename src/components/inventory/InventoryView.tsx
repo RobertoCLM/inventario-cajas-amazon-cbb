@@ -119,6 +119,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     field: 'precioMenor' | 'precioMayor' | 'precioFinal' | 'precioVendidoReal';
     draft: string;
   } | null>(null);
+  const [inlineQtyEdit, setInlineQtyEdit] = useState<{
+    productId: string;
+    draft: string;
+  } | null>(null);
   const [inlineBuyerEdit, setInlineBuyerEdit] = useState<{
     productId: string;
     draft: string;
@@ -147,6 +151,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         ? { precioVendidoReal: round2(p.precioFinal * safeQty) }
         : {}),
     });
+  };
+
+  const commitInlineQty = (p: Product) => {
+    if (!inlineQtyEdit || inlineQtyEdit.productId !== p.id) return;
+    const safeQty = Math.max(1, Math.round(Number(inlineQtyEdit.draft) || 1));
+    setInlineQtyEdit(null);
+    updateProductQuantity(p, safeQty);
   };
 
   const openMoveModal = (ids: string[]) => {
@@ -1278,46 +1289,102 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         )}
                         <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-slate-500">
                           <span>{p.categoria}</span>
-                          <div
-                            className="inline-flex items-center overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xs"
-                            title={
-                              p.ventaId
-                                ? `Cantidad vinculada a ${p.ventaId}`
-                                : 'Modificar cantidad de unidades de este producto'
-                            }
-                          >
+                          {p.ventaId ? (
+                            <span
+                              title={`Cantidad vinculada a ${p.ventaId}`}
+                              className="tabular-nums"
+                            >
+                              • Cant: {p.cantidad}
+                            </span>
+                          ) : inlineQtyEdit?.productId === p.id ? (
+                            <div
+                              onBlur={(e) => {
+                                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                                  commitInlineQty(p);
+                                }
+                              }}
+                              className="inline-flex items-center overflow-hidden rounded-lg border border-brand-400 bg-white shadow-xs"
+                              title="Ajustar cantidad (Enter o clic afuera para guardar)"
+                            >
+                              <button
+                                type="button"
+                                disabled={(Number(inlineQtyEdit.draft) || p.cantidad) <= 1}
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => {
+                                  const next = Math.max(
+                                    1,
+                                    Math.round(Number(inlineQtyEdit.draft) || p.cantidad) - 1
+                                  );
+                                  setInlineQtyEdit({ productId: p.id, draft: String(next) });
+                                  updateProductQuantity(p, next);
+                                }}
+                                aria-label={`Restar cantidad ${p.codigo}`}
+                                className="flex h-6 w-6 items-center justify-center bg-slate-50 text-slate-700 transition hover:bg-slate-100 disabled:opacity-35"
+                              >
+                                <Minus className="h-3 w-3" />
+                              </button>
+                              <input
+                                type="number"
+                                min={1}
+                                step={1}
+                                autoFocus
+                                aria-label={`Cantidad ${p.codigo}`}
+                                value={inlineQtyEdit.draft}
+                                onChange={(e) =>
+                                  setInlineQtyEdit({ productId: p.id, draft: e.target.value })
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    commitInlineQty(p);
+                                  } else if (e.key === 'Escape') {
+                                    setInlineQtyEdit(null);
+                                  }
+                                }}
+                                onFocus={(e) => e.target.select()}
+                                className="h-6 w-8 bg-white text-center text-[11px] font-extrabold tabular-nums text-brand-900 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => {
+                                  const next = Math.max(
+                                    1,
+                                    Math.round(Number(inlineQtyEdit.draft) || p.cantidad) + 1
+                                  );
+                                  setInlineQtyEdit({ productId: p.id, draft: String(next) });
+                                  updateProductQuantity(p, next);
+                                }}
+                                aria-label={`Sumar cantidad ${p.codigo}`}
+                                className="flex h-6 w-6 items-center justify-center bg-slate-50 text-slate-700 transition hover:bg-slate-100"
+                              >
+                                <Plus className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => commitInlineQty(p)}
+                                aria-label={`Guardar cantidad ${p.codigo}`}
+                                className="flex h-6 w-6 items-center justify-center bg-brand-600 text-white transition hover:bg-brand-700"
+                              >
+                                <Check className="h-3 w-3" />
+                              </button>
+                            </div>
+                          ) : (
                             <button
                               type="button"
-                              disabled={p.cantidad <= 1 || Boolean(p.ventaId)}
-                              onClick={() => updateProductQuantity(p, p.cantidad - 1)}
-                              aria-label={`Restar cantidad ${p.codigo}`}
-                              className="flex h-6 w-6 items-center justify-center bg-slate-50 text-slate-700 transition hover:bg-slate-100 disabled:opacity-35"
-                            >
-                              <Minus className="h-3 w-3" />
-                            </button>
-                            <input
-                              type="number"
-                              min={1}
-                              step={1}
-                              disabled={Boolean(p.ventaId)}
-                              aria-label={`Cantidad ${p.codigo}`}
-                              value={p.cantidad}
-                              onChange={(e) =>
-                                updateProductQuantity(p, Number(e.target.value) || 1)
+                              onClick={() =>
+                                setInlineQtyEdit({ productId: p.id, draft: String(p.cantidad) })
                               }
-                              onFocus={(e) => e.target.select()}
-                              className="h-6 w-8 bg-white text-center text-[11px] font-extrabold tabular-nums text-slate-900 focus:outline-none disabled:opacity-60"
-                            />
-                            <button
-                              type="button"
-                              disabled={Boolean(p.ventaId)}
-                              onClick={() => updateProductQuantity(p, p.cantidad + 1)}
-                              aria-label={`Sumar cantidad ${p.codigo}`}
-                              className="flex h-6 w-6 items-center justify-center bg-slate-50 text-slate-700 transition hover:bg-slate-100 disabled:opacity-35"
+                              title="Clic directo para cambiar la cantidad"
+                              aria-label={`Editar cantidad ${p.codigo}`}
+                              className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 transition hover:bg-brand-50 hover:text-brand-700"
                             >
-                              <Plus className="h-3 w-3" />
+                              <span>• Cant:</span>
+                              <span className="font-bold tabular-nums text-slate-800 underline decoration-slate-300 decoration-dashed underline-offset-2">
+                                {p.cantidad}
+                              </span>
                             </button>
-                          </div>
+                          )}
                           {p.estado === 'Disponible' && (() => {
                             const days = getDaysInStock(box?.fechaCompra);
                             if (days >= 60) {
@@ -1963,48 +2030,93 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         </span>
                       </td>
 
-                      {/* 6. Cant. (Inline stepper − [N] +) */}
+                      {/* 6. Cant. (Click directly on the number to edit inline with − [N] +) */}
                       <td className="px-2 py-2.5 text-center">
-                        <div
-                          className="mx-auto inline-flex items-center overflow-hidden rounded-lg border border-slate-200 bg-white"
-                          title={
-                            p.ventaId
-                              ? `Cantidad vinculada a ${p.ventaId}`
-                              : 'Ajustar cantidad de unidades de este producto'
-                          }
-                        >
+                        {p.ventaId ? (
+                          <span
+                            title={`Cantidad vinculada a ${p.ventaId}`}
+                            className="font-bold tabular-nums text-slate-600"
+                          >
+                            {p.cantidad}
+                          </span>
+                        ) : inlineQtyEdit?.productId === p.id ? (
+                          <div
+                            onBlur={(e) => {
+                              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                                commitInlineQty(p);
+                              }
+                            }}
+                            className="mx-auto inline-flex items-center overflow-hidden rounded-lg border border-brand-400 bg-white shadow-xs"
+                            title="Ajustar cantidad (Enter o clic afuera para guardar)"
+                          >
+                            <button
+                              type="button"
+                              disabled={(Number(inlineQtyEdit.draft) || p.cantidad) <= 1}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => {
+                                const next = Math.max(
+                                  1,
+                                  Math.round(Number(inlineQtyEdit.draft) || p.cantidad) - 1
+                                );
+                                setInlineQtyEdit({ productId: p.id, draft: String(next) });
+                                updateProductQuantity(p, next);
+                              }}
+                              aria-label={`Restar cantidad ${p.codigo}`}
+                              className="flex h-6 w-5 items-center justify-center bg-slate-50 text-slate-700 transition hover:bg-slate-100 disabled:opacity-35"
+                            >
+                              <Minus className="h-2.5 w-2.5" />
+                            </button>
+                            <input
+                              type="number"
+                              min={1}
+                              step={1}
+                              autoFocus
+                              aria-label={`Cantidad ${p.codigo}`}
+                              value={inlineQtyEdit.draft}
+                              onChange={(e) =>
+                                setInlineQtyEdit({ productId: p.id, draft: e.target.value })
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  commitInlineQty(p);
+                                } else if (e.key === 'Escape') {
+                                  setInlineQtyEdit(null);
+                                }
+                              }}
+                              onFocus={(e) => e.target.select()}
+                              className="h-6 w-8 bg-white text-center text-[11px] font-extrabold tabular-nums text-brand-900 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => {
+                                const next = Math.max(
+                                  1,
+                                  Math.round(Number(inlineQtyEdit.draft) || p.cantidad) + 1
+                                );
+                                setInlineQtyEdit({ productId: p.id, draft: String(next) });
+                                updateProductQuantity(p, next);
+                              }}
+                              aria-label={`Sumar cantidad ${p.codigo}`}
+                              className="flex h-6 w-5 items-center justify-center bg-slate-50 text-slate-700 transition hover:bg-slate-100"
+                            >
+                              <Plus className="h-2.5 w-2.5" />
+                            </button>
+                          </div>
+                        ) : (
                           <button
                             type="button"
-                            disabled={p.cantidad <= 1 || Boolean(p.ventaId)}
-                            onClick={() => updateProductQuantity(p, p.cantidad - 1)}
-                            aria-label={`Restar cantidad ${p.codigo}`}
-                            className="flex h-6 w-5 items-center justify-center bg-slate-50 text-slate-700 transition hover:bg-slate-100 disabled:opacity-35"
-                          >
-                            <Minus className="h-2.5 w-2.5" />
-                          </button>
-                          <input
-                            type="number"
-                            min={1}
-                            step={1}
-                            disabled={Boolean(p.ventaId)}
-                            aria-label={`Cantidad ${p.codigo}`}
-                            value={p.cantidad}
-                            onChange={(e) =>
-                              updateProductQuantity(p, Number(e.target.value) || 1)
+                            onClick={() =>
+                              setInlineQtyEdit({ productId: p.id, draft: String(p.cantidad) })
                             }
-                            onFocus={(e) => e.target.select()}
-                            className="h-6 w-8 bg-white text-center text-[11px] font-bold tabular-nums text-slate-900 focus:outline-none disabled:opacity-60"
-                          />
-                          <button
-                            type="button"
-                            disabled={Boolean(p.ventaId)}
-                            onClick={() => updateProductQuantity(p, p.cantidad + 1)}
-                            aria-label={`Sumar cantidad ${p.codigo}`}
-                            className="flex h-6 w-5 items-center justify-center bg-slate-50 text-slate-700 transition hover:bg-slate-100 disabled:opacity-35"
+                            title="Clic directo en el número para cambiar cantidad"
+                            aria-label={`Editar cantidad ${p.codigo}`}
+                            className="rounded px-2 py-0.5 font-bold tabular-nums text-slate-900 underline decoration-slate-300 decoration-dashed underline-offset-2 transition hover:bg-brand-50 hover:text-brand-700 hover:decoration-brand-500"
                           >
-                            <Plus className="h-2.5 w-2.5" />
+                            {p.cantidad}
                           </button>
-                        </div>
+                        )}
                       </td>
 
                       {/* 7. Precio Menor (Click-to-edit inline) */}

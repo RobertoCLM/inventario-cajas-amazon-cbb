@@ -14,6 +14,7 @@ import {
   FileText,
   FolderOpen,
   HardDrive,
+  History,
   Image as ImageIcon,
   Layers,
   Loader2,
@@ -21,7 +22,9 @@ import {
   LogOut,
   RefreshCw,
   RotateCcw,
+  Search,
   Share2,
+  Sparkles,
   Table2,
   Upload,
   Users,
@@ -29,7 +32,9 @@ import {
 import { useInventory } from '../../context/InventoryContext';
 import { getLocalStorageUsageBytes } from '../../services/storage/localStorageRepo';
 import { GOOGLE_SHEETS_SCHEMA } from '../../services/storage/googleCloudStub';
+import { DriveRevisionSummary } from '../../services/storage/googleDriveService';
 import { DEFAULT_CLOUD_CONFIG } from '../../services/seed/initialData';
+import { formatBsCompact } from '../../utils/businessRules';
 import { compressImageBlob, CompressedImageResult, formatBytes } from '../../utils/imageCompressor';
 import { PhotoPickerButtons } from '../common/PhotoPickerButtons';
 
@@ -53,6 +58,9 @@ export const CloudSyncView: React.FC = () => {
     syncAllPhotosToDrive,
     saveBackupToDrive,
     restoreBackupFromDrive,
+    fetchDriveBackupRevisions,
+    restoreFromDriveRevision,
+    restoreFromGoogleSheets,
     syncGoogleSheets,
     updateCloudConfig,
     exportJsonBackup,
@@ -74,6 +82,59 @@ export const CloudSyncView: React.FC = () => {
   const [showSetupGuide, setShowSetupGuide] = useState(!state.cloudConfig.googleClientId);
   const [copiedOrigin, setCopiedOrigin] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
+  const [driveRevisions, setDriveRevisions] = useState<DriveRevisionSummary[] | null>(null);
+  const [loadingRevisions, setLoadingRevisions] = useState(false);
+  const [restoringRevId, setRestoringRevId] = useState<string | null>(null);
+  const [revisionSearch, setRevisionSearch] = useState('');
+
+  const handleLoadRevisions = async () => {
+    setLoadingRevisions(true);
+    try {
+      const list = await fetchDriveBackupRevisions();
+      setDriveRevisions(list);
+    } finally {
+      setLoadingRevisions(false);
+    }
+  };
+
+  const handleRestoreRevision = async (
+    rev: DriveRevisionSummary,
+    mode: 'merge_keep_new_boxes' | 'full_replace'
+  ) => {
+    const dateLabel = new Date(rev.modifiedTime).toLocaleString('es-BO');
+    const promptMsg =
+      mode === 'full_replace'
+        ? `¿Reemplazar TODO el inventario actual por la copia del ${dateLabel}?\n\nContiene: ${rev.boxesCount} cajas, ${rev.productsCount} productos, ${rev.salesCount} ventas y ${rev.clientsCount} clientes.`
+        : `¿Recuperar las VENTAS, CLIENTES y estado de CAJA-01 desde la copia del ${dateLabel}?\n\nSe mantendrán intactas las Cajas 02, 03 y 04 nuevas.\nContiene: ${rev.salesCount} ventas • ${rev.clientsCount} clientes • ${rev.caja01SoldCount} movidos en Caja 01.`;
+    if (!window.confirm(promptMsg)) return;
+    setRestoringRevId(`${rev.fileId}:${rev.revisionId}:${mode}`);
+    try {
+      const ok = await restoreFromDriveRevision(rev.fileId, rev.revisionId, mode);
+      if (ok) {
+        const refreshed = await fetchDriveBackupRevisions();
+        setDriveRevisions(refreshed);
+      }
+    } finally {
+      setRestoringRevId(null);
+    }
+  };
+
+  const filteredRevisions = useMemo(() => {
+    if (!driveRevisions) return [];
+    const q = revisionSearch.trim().toLowerCase();
+    if (!q) return driveRevisions;
+    return driveRevisions.filter((r) => {
+      const hay = [
+        ...r.clientNamesPreview,
+        r.modifiedByEmail ?? '',
+        r.modifiedByName ?? '',
+        r.fileName,
+      ]
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [driveRevisions, revisionSearch]);
 
   const inviteLink = getSharedInviteLink();
   const activeFolderId = googleSession?.rootFolderId || state.cloudConfig.driveFolderId;
@@ -322,6 +383,219 @@ export const CloudSyncView: React.FC = () => {
                 </div>
               </div>
             )}
+
+            {/* Drive Version History & Recovery Panel */}
+            <div className="rounded-2xl border border-amber-200/90 bg-gradient-to-br from-amber-50/80 via-white/80 to-indigo-50/60 p-4 shadow-sm">
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                <div className="flex items-start gap-2.5">
+                  <div className="rounded-xl bg-amber-100 p-2 text-amber-800">
+                    <History className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-amber-950">
+                      Historial de Versiones — Recuperar Ventas, Clientes y Caja 01
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-600">
+                      Google Drive guarda automáticamente versiones anteriores de tu respaldo. Si faltan ventas o clientes (ej. <strong>Esther Miranda</strong>), busca aquí una copia anterior y recupéralos <strong>sin perder las Cajas 02, 03 y 04 nuevas</strong>.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isGoogleBusy || loadingRevisions}
+                    onClick={handleLoadRevisions}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-amber-700 disabled:opacity-50"
+                  >
+                    {loadingRevisions ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <History className="h-3.5 w-3.5" />
+                    )}
+                    {driveRevisions ? 'Volver a buscar copias' : 'Buscar copias anteriores en Drive'}
+                  </button>
+
+                  {(spreadsheetId.trim() || state.cloudConfig.spreadsheetId.trim()) && (
+                    <button
+                      type="button"
+                      disabled={isGoogleBusy}
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            '¿Recuperar ventas, abonos y clientes desde tu hoja de Google Sheets sin borrar las Cajas 02, 03 y 04?'
+                          )
+                        ) {
+                          restoreFromGoogleSheets(spreadsheetId);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-white px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50"
+                    >
+                      <Table2 className="h-3.5 w-3.5" />
+                      Recuperar desde Google Sheets
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {driveRevisions !== null && (
+                <div className="mt-4 space-y-3">
+                  {driveRevisions.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-amber-300 bg-white/80 px-4 py-4 text-xs text-slate-600">
+                      No se encontraron revisiones anteriores en <code>/{driveRootFolderName}/Respaldos</code>. Revisa también la{' '}
+                      <a
+                        href="https://drive.google.com/drive/trash"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-bold text-brand-700 underline"
+                      >
+                        Papelera de Google Drive
+                      </a>{' '}
+                      o tu historial de versiones en Google Sheets.
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="relative min-w-[220px] flex-1">
+                          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                          <input
+                            type="text"
+                            value={revisionSearch}
+                            onChange={(e) => setRevisionSearch(e.target.value)}
+                            placeholder="Buscar cliente en copias anteriores (ej. Esther Miranda)..."
+                            className="w-full rounded-xl border border-amber-200 bg-white py-1.5 pl-8 pr-3 text-xs focus:border-amber-500 focus:outline-none"
+                          />
+                        </div>
+                        <span className="text-[11px] font-semibold text-slate-500">
+                          {filteredRevisions.length} de {driveRevisions.length} copia(s)
+                        </span>
+                      </div>
+
+                      <div className="max-h-96 space-y-2 overflow-y-auto pr-1">
+                        {filteredRevisions.map((rev) => {
+                          const hasRichData = rev.salesCount > 0 || rev.clientsCount > 0 || rev.caja01BuyersCount > 0;
+                          const matchesQuery =
+                            revisionSearch.trim().length > 0 &&
+                            rev.clientNamesPreview.some((n) =>
+                              n.toLowerCase().includes(revisionSearch.trim().toLowerCase())
+                            );
+                          const isBusyThisMerge =
+                            restoringRevId === `${rev.fileId}:${rev.revisionId}:merge_keep_new_boxes`;
+                          const isBusyThisFull =
+                            restoringRevId === `${rev.fileId}:${rev.revisionId}:full_replace`;
+
+                          return (
+                            <div
+                              key={`${rev.fileId}-${rev.revisionId}`}
+                              className={`rounded-xl border p-3 text-xs transition ${
+                                matchesQuery
+                                  ? 'border-emerald-400 bg-emerald-50/70 ring-1 ring-emerald-300'
+                                  : hasRichData && !rev.isCurrent
+                                    ? 'border-indigo-200 bg-white'
+                                    : 'border-slate-200 bg-white/80'
+                              }`}
+                            >
+                              <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
+                                <div className="min-w-0 space-y-1">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-bold text-slate-900">
+                                      {new Date(rev.modifiedTime).toLocaleString('es-BO')}
+                                    </span>
+                                    {rev.isCurrent && (
+                                      <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                                        Versión actual
+                                      </span>
+                                    )}
+                                    {hasRichData && !rev.isCurrent && (
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800">
+                                        <Sparkles className="h-2.5 w-2.5" /> Con ventas y clientes
+                                      </span>
+                                    )}
+                                    {rev.modifiedByEmail && (
+                                      <span className="truncate text-[10px] text-slate-400">
+                                        • {rev.modifiedByEmail}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-semibold text-slate-700">
+                                    <span>{rev.salesCount} ventas</span>
+                                    <span>• {rev.clientsCount} clientes</span>
+                                    <span>• {rev.caja01SoldCount} movidos en Caja 01</span>
+                                    <span className="text-emerald-700">
+                                      • Vendido: {formatBsCompact(rev.totalSoldRealBs)}
+                                    </span>
+                                    <span className="font-normal text-slate-400">
+                                      ({rev.boxesCount} cajas, {rev.productsCount} ítems)
+                                    </span>
+                                  </div>
+
+                                  {rev.clientNamesPreview.length > 0 && (
+                                    <div className="flex flex-wrap gap-1 pt-0.5">
+                                      {rev.clientNamesPreview.slice(0, 14).map((name) => {
+                                        const isHit =
+                                          revisionSearch.trim().length > 0 &&
+                                          name
+                                            .toLowerCase()
+                                            .includes(revisionSearch.trim().toLowerCase());
+                                        return (
+                                          <span
+                                            key={name}
+                                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                                              isHit
+                                                ? 'bg-emerald-600 text-white'
+                                                : 'bg-slate-100 text-slate-700'
+                                            }`}
+                                          >
+                                            {name}
+                                          </span>
+                                        );
+                                      })}
+                                      {rev.clientNamesPreview.length > 14 && (
+                                        <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">
+                                          +{rev.clientNamesPreview.length - 14} más
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+
+                                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={isGoogleBusy || Boolean(restoringRevId)}
+                                    onClick={() =>
+                                      handleRestoreRevision(rev, 'merge_keep_new_boxes')
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50"
+                                  >
+                                    {isBusyThisMerge && (
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                    )}
+                                    Recuperar Ventas, Clientes y Caja 01
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isGoogleBusy || Boolean(restoringRevId)}
+                                    onClick={() => handleRestoreRevision(rev, 'full_replace')}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-white disabled:opacity-50"
+                                  >
+                                    {isBusyThisFull && (
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                    )}
+                                    Restaurar todo
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
 
             {/* Drive Exportables Folder List */}
             <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">

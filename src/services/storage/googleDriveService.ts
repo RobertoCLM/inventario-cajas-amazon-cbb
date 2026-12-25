@@ -1,4 +1,5 @@
-import { AppState, Box, Product, Sale } from '../../types/inventory';
+import { AppState, Box, ClientRecord, PaymentMethod, PaymentRecord, Product, Sale, SaleItem } from '../../types/inventory';
+import { recalculateSale, round2 } from '../../utils/businessRules';
 import { StoredPhotoRecord } from './interfaces';
 import { buildCanonicalPhotoKey } from './indexedDbPhotos';
 import { GOOGLE_SHEETS_SCHEMA } from './googleCloudStub';
@@ -27,6 +28,37 @@ export interface DriveFileItem {
   size?: string;
   modifiedTime?: string;
   webViewLink?: string;
+}
+
+export interface DriveRevisionSummary {
+  fileId: string;
+  fileName: string;
+  revisionId: string;
+  modifiedTime: string;
+  sizeBytes: number;
+  modifiedByEmail?: string;
+  modifiedByName?: string;
+  boxesCount: number;
+  productsCount: number;
+  salesCount: number;
+  clientsCount: number;
+  caja01SoldCount: number;
+  caja01BuyersCount: number;
+  clientNamesPreview: string[];
+  totalSoldRealBs: number;
+  isCurrent: boolean;
+}
+
+export interface SheetsRecoveryResult {
+  sales: Sale[];
+  clients: ClientRecord[];
+  productSnapshots: Array<{
+    boxId: string;
+    codigo: string;
+    estado: string;
+    precioVendidoReal: number;
+    ventaId: string | null;
+  }>;
 }
 
 export interface SharedInvitePayload {
@@ -571,11 +603,11 @@ export async function saveAppStateToDrive(
   });
 }
 
-/** Loads the latest app state snapshot & its modifiedTime from Google Drive */
+/** Loads the latest app state snapshot, its fileId & modifiedTime from Google Drive */
 export async function loadAppStateFromDrive(
   accessToken: string,
   respaldosFolderId: string
-): Promise<{ jsonText: string; modifiedTime?: string } | null> {
+): Promise<{ fileId: string; jsonText: string; modifiedTime?: string } | null> {
   const q = `name='${SYNC_STATE_FILENAME}' and '${respaldosFolderId}' in parents and trashed=false`;
   const res = await googleFetch(
     `${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id,modifiedTime)&pageSize=1&includeItemsFromAllDrives=true&supportsAllDrives=true`,
@@ -584,10 +616,317 @@ export async function loadAppStateFromDrive(
   const json = (await res.json()) as { files?: Array<{ id: string; modifiedTime?: string }> };
   if (!json.files || json.files.length === 0) return null;
 
-  const blob = await downloadDriveFileBlob(accessToken, json.files[0].id);
+  const fileId = json.files[0].id;
+  const blob = await downloadDriveFileBlob(accessToken, fileId);
   return {
+    fileId,
     jsonText: await blob.text(),
     modifiedTime: json.files[0].modifiedTime,
+  };
+}
+
+interface RawDriveRevision {
+  id: string;
+  modifiedTime: string;
+  size?: string;
+  lastModifyingUser?: {
+    displayName?: string;
+    emailAddress?: string;
+  };
+}
+
+/** Downloads and parses a specific historical revision of a Drive backup JSON file */
+export async function downloadDriveBackupRevision(
+  accessToken: string,
+  fileId: string,
+  revisionId: string
+): Promise<AppState> {
+  const res = await googleFetch(
+    `${DRIVE_API}/files/${fileId}/revisions/${revisionId}?alt=media`,
+    accessToken
+  );
+  const text = await res.text();
+  const parsed = JSON.parse(text) as AppState;
+  if (!parsed || !Array.isArray(parsed.boxes) || !Array.isArray(parsed.products)) {
+    throw new Error('La revisión seleccionada no tiene un formato de respaldo válido.');
+  }
+  return parsed;
+}
+
+/**
+ * Lists and summarizes historical revisions of `cajas_amazon_cbb_sync*.json` in Drive's Respaldos/ folder.
+ * Lets the user inspect sales, clients (e.g. Esther Miranda), and CAJA-01 status across past backups.
+ */
+export async function listDriveBackupRevisions(
+  accessToken: string,
+  respaldosFolderId: string,
+  maxRevisionsToInspect = 25
+): Promise<DriveRevisionSummary[]> {
+  const q = `name contains 'cajas_amazon_cbb_sync' and '${respaldosFolderId}' in parents and trashed=false`;
+  const filesRes = await googleFetch(
+    `${DRIVE_API}/files?q=${encodeURIComponent(q)}&orderBy=modifiedTime desc&pageSize=10&includeItemsFromAllDrives=true&supportsAllDrives=true&fields=files(id,name,modifiedTime)`,
+    accessToken
+  );
+  const filesJson = (await filesRes.json()) as {
+    files?: Array<{ id: string; name: string; modifiedTime?: string }>;
+  };
+  const files = filesJson.files ?? [];
+  if (files.length === 0) return [];
+
+  const primaryFileId =
+    files.find((f) => f.name === SYNC_STATE_FILENAME)?.id ?? files[0].id;
+
+  const candidates: Array<{
+    fileId: string;
+    fileName: string;
+    revision: RawDriveRevision;
+    isCurrent: boolean;
+  }> = [];
+
+  for (const file of files) {
+    try {
+      const revRes = await googleFetch(
+        `${DRIVE_API}/files/${file.id}/revisions?pageSize=100&fields=revisions(id,modifiedTime,size,lastModifyingUser(displayName,emailAddress))`,
+        accessToken
+      );
+      const revJson = (await revRes.json()) as { revisions?: RawDriveRevision[] };
+      const sorted = [...(revJson.revisions ?? [])].sort((a, b) =>
+        b.modifiedTime.localeCompare(a.modifiedTime)
+      );
+      sorted.forEach((revision, idx) => {
+        candidates.push({
+          fileId: file.id,
+          fileName: file.name,
+          revision,
+          isCurrent: file.id === primaryFileId && idx === 0,
+        });
+      });
+    } catch (err) {
+      console.warn(`No se pudieron listar revisiones de ${file.name}:`, err);
+    }
+  }
+
+  candidates.sort((a, b) => b.revision.modifiedTime.localeCompare(a.revision.modifiedTime));
+  const selected = candidates.slice(0, maxRevisionsToInspect);
+  const summaries: DriveRevisionSummary[] = [];
+
+  // Fetch & inspect revisions in parallel batches of 5
+  const BATCH_SIZE = 5;
+  for (let i = 0; i < selected.length; i += BATCH_SIZE) {
+    const batch = selected.slice(i, i + BATCH_SIZE);
+    const settled = await Promise.allSettled(
+      batch.map(async (item) => {
+        const parsed = await downloadDriveBackupRevision(
+          accessToken,
+          item.fileId,
+          item.revision.id
+        );
+        const caja01Ids = new Set(
+          (parsed.boxes ?? [])
+            .filter(
+              (b) =>
+                b.codigo?.toUpperCase() === 'CAJA-01' || b.id === 'box-caja-01'
+            )
+            .map((b) => b.id)
+        );
+        let caja01SoldCount = 0;
+        let caja01BuyersCount = 0;
+        let totalSoldRealBs = 0;
+        const uniqueClients = new Map<string, string>();
+
+        for (const c of parsed.clients ?? []) {
+          const clean = (c?.nombre ?? '').trim();
+          if (clean) uniqueClients.set(clean.toLowerCase(), clean);
+        }
+        for (const s of parsed.sales ?? []) {
+          const clean = (s?.cliente ?? '').trim();
+          if (clean) uniqueClients.set(clean.toLowerCase(), clean);
+        }
+        for (const p of parsed.products ?? []) {
+          totalSoldRealBs += Number(p?.precioVendidoReal) || 0;
+          const buyer = (p?.compradorNombre ?? '').trim();
+          if (buyer) uniqueClients.set(buyer.toLowerCase(), buyer);
+          if (caja01Ids.has(p.boxId)) {
+            if (p.estado !== 'Disponible' && p.estado !== 'Regalo') {
+              caja01SoldCount++;
+            }
+            if (buyer || p.ventaId) {
+              caja01BuyersCount++;
+            }
+          }
+        }
+
+        const clientNamesPreview = Array.from(uniqueClients.values())
+          .sort((a, b) => a.localeCompare(b, 'es'))
+          .slice(0, 40);
+
+        const summary: DriveRevisionSummary = {
+          fileId: item.fileId,
+          fileName: item.fileName,
+          revisionId: item.revision.id,
+          modifiedTime: item.revision.modifiedTime,
+          sizeBytes: Number(item.revision.size) || 0,
+          modifiedByEmail: item.revision.lastModifyingUser?.emailAddress,
+          modifiedByName: item.revision.lastModifyingUser?.displayName,
+          boxesCount: (parsed.boxes ?? []).length,
+          productsCount: (parsed.products ?? []).length,
+          salesCount: (parsed.sales ?? []).length,
+          clientsCount: uniqueClients.size,
+          caja01SoldCount,
+          caja01BuyersCount,
+          clientNamesPreview,
+          totalSoldRealBs: round2(totalSoldRealBs),
+          isCurrent: item.isCurrent,
+        };
+        return summary;
+      })
+    );
+
+    for (const result of settled) {
+      if (result.status === 'fulfilled') {
+        summaries.push(result.value);
+      }
+    }
+  }
+
+  return summaries.sort((a, b) => b.modifiedTime.localeCompare(a.modifiedTime));
+}
+
+function parseSheetNumber(val: unknown): number {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  const cleaned = String(val ?? '')
+    .replace(/Bs\.?/gi, '')
+    .replace(/\s+/g, '')
+    .replace(/,/g, '.');
+  const num = parseFloat(cleaned);
+  return Number.isFinite(num) ? num : 0;
+}
+
+/** Reads Ventas_y_Abonos, Historial_Abonos and Productos from Google Sheets for emergency recovery */
+export async function loadRecoveryDataFromGoogleSheets(
+  accessToken: string,
+  spreadsheetId: string
+): Promise<SheetsRecoveryResult> {
+  const cleanId = spreadsheetId.trim();
+  if (!cleanId) {
+    throw new Error('No hay un Google Spreadsheet ID configurado para recuperar datos.');
+  }
+
+  const ranges = [
+    encodeURIComponent('Ventas_y_Abonos!A1:Z5000'),
+    encodeURIComponent('Historial_Abonos!A1:Z5000'),
+    encodeURIComponent('Productos!A1:Z5000'),
+  ].join('&ranges=');
+
+  const res = await googleFetch(
+    `${SHEETS_API}/${cleanId}/values:batchGet?ranges=${ranges}`,
+    accessToken
+  );
+  const json = (await res.json()) as {
+    valueRanges?: Array<{ range?: string; values?: unknown[][] }>;
+  };
+
+  const vr = json.valueRanges ?? [];
+  const ventasRows = vr[0]?.values ?? [];
+  const abonosRows = vr[1]?.values ?? [];
+  const prodRows = vr[2]?.values ?? [];
+
+  // Map Historial_Abonos by ID Venta
+  const abonosBySaleId = new Map<string, PaymentRecord[]>();
+  for (let i = 1; i < abonosRows.length; i++) {
+    const r = abonosRows[i] ?? [];
+    const id = String(r[0] ?? '').trim();
+    const saleId = String(r[1] ?? '').trim();
+    if (!saleId) continue;
+    const metodoRaw = String(r[4] ?? 'Efectivo').trim();
+    const metodo: PaymentMethod =
+      metodoRaw === 'QR' || metodoRaw === 'Transferencia' ? metodoRaw : 'Efectivo';
+    const rec: PaymentRecord = {
+      id: id || `abn-sheet-${i}`,
+      fecha: String(r[2] ?? new Date().toISOString().slice(0, 10)).trim(),
+      montoBs: round2(parseSheetNumber(r[3])),
+      metodo,
+      nota: String(r[5] ?? '').trim(),
+    };
+    const list = abonosBySaleId.get(saleId) ?? [];
+    list.push(rec);
+    abonosBySaleId.set(saleId, list);
+  }
+
+  const nowIso = new Date().toISOString();
+  const sales: Sale[] = [];
+  const clientMap = new Map<string, ClientRecord>();
+
+  for (let i = 1; i < ventasRows.length; i++) {
+    const r = ventasRows[i] ?? [];
+    const saleId = String(r[0] ?? '').trim();
+    if (!saleId) continue;
+    const fecha = String(r[1] ?? nowIso.slice(0, 10)).trim();
+    const cliente = String(r[2] ?? 'Cliente').trim() || 'Cliente';
+    const telefono = String(r[3] ?? '').trim();
+    let items: SaleItem[] = [];
+    try {
+      const parsedItems = JSON.parse(String(r[4] ?? '[]'));
+      if (Array.isArray(parsedItems)) items = parsedItems as SaleItem[];
+    } catch {
+      items = [];
+    }
+    const totalVenta = round2(parseSheetNumber(r[5]));
+    const entregadoRaw = String(r[8] ?? '').trim().toLowerCase();
+    const entregado = entregadoRaw === 'sí' || entregadoRaw === 'si' || entregadoRaw === 'true';
+    const notas = String(r[10] ?? '').trim();
+    const abonos = abonosBySaleId.get(saleId) ?? [];
+
+    sales.push(
+      recalculateSale({
+        id: saleId,
+        tipoVenta: items.length > 0 ? 'articulos' : 'lote_libre',
+        boxId: items[0]?.boxId ?? null,
+        fecha,
+        cliente,
+        telefono,
+        items,
+        totalVenta,
+        totalPagado: 0,
+        saldoPendiente: totalVenta,
+        entregado,
+        estadoPago: 'Sin Abonos',
+        abonos,
+        notas,
+        updatedAt: nowIso,
+      })
+    );
+
+    const key = cliente.toLowerCase();
+    if (!clientMap.has(key)) {
+      clientMap.set(key, {
+        id: `cli-sheet-${key.replace(/[^a-z0-9]+/g, '-')}`,
+        nombre: cliente,
+        telefono,
+        updatedAt: nowIso,
+      });
+    }
+  }
+
+  const productSnapshots: SheetsRecoveryResult['productSnapshots'] = [];
+  for (let i = 1; i < prodRows.length; i++) {
+    const r = prodRows[i] ?? [];
+    const boxId = String(r[1] ?? '').trim();
+    const codigo = String(r[2] ?? '').trim();
+    if (!codigo) continue;
+    productSnapshots.push({
+      boxId,
+      codigo,
+      estado: String(r[15] ?? 'Disponible').trim(),
+      precioVendidoReal: round2(parseSheetNumber(r[16])),
+      ventaId: String(r[17] ?? '').trim() || null,
+    });
+  }
+
+  return {
+    sales,
+    clients: Array.from(clientMap.values()),
+    productSnapshots,
   };
 }
 
