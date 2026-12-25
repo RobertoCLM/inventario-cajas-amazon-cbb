@@ -535,19 +535,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             (aiSearchResult.rankById.get(b.id) ?? 999)
           );
         }
-        // Show active/sellable stock first (Disponible -> Reservado -> Pago Parcial), finished items at bottom
-        const rank = (st: ProductStatus) =>
-          st === 'Disponible'
-            ? 0
-            : st === 'Reservado'
-              ? 1
-              : st === 'Entregado (Pago Parcial)'
-                ? 2
-                : st === 'Vendido (100% pagado)'
-                  ? 3
-                  : 4;
-        const diff = rank(a.estado) - rank(b.estado);
-        return diff !== 0 ? diff : a.codigo.localeCompare(b.codigo);
+        const byName = a.nombre
+          .trim()
+          .localeCompare(b.nombre.trim(), 'es', { sensitivity: 'base', numeric: true });
+        return byName !== 0
+          ? byName
+          : a.codigo.localeCompare(b.codigo, 'es', { numeric: true });
       });
   }, [aiSearchResult, boxMap, boxProducts, categoryFilter, publishFilter, search, statusFilter]);
 

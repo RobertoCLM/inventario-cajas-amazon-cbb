@@ -65,13 +65,19 @@ export const PublicCatalogView: React.FC<PublicCatalogViewProps> = ({
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return availableProducts.filter((p) => {
-      if (category !== 'ALL' && p.categoria !== category) return false;
-      if (q && !`${p.codigo} ${p.nombre} ${p.especificaciones} ${p.categoria}`.toLowerCase().includes(q)) {
-        return false;
-      }
-      return true;
-    });
+    return availableProducts
+      .filter((p) => {
+        if (category !== 'ALL' && p.categoria !== category) return false;
+        if (q && !`${p.codigo} ${p.nombre} ${p.especificaciones} ${p.categoria}`.toLowerCase().includes(q)) {
+          return false;
+        }
+        return true;
+      })
+      .sort(
+        (a, b) =>
+          a.nombre.trim().localeCompare(b.nombre.trim(), 'es', { sensitivity: 'base', numeric: true }) ||
+          a.codigo.localeCompare(b.codigo, 'es', { numeric: true })
+      );
   }, [availableProducts, category, search]);
 
   const cleanWaDigits = (waNumber || '').replace(/\D/g, '');

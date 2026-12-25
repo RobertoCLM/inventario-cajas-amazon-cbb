@@ -71,13 +71,34 @@ export const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose }) =
     [selectedProducts]
   );
 
+  const existingPriceById = useMemo(
+    () => new Map((sale?.items ?? []).map((i) => [i.productId, i.precioAcordado])),
+    [sale]
+  );
+
+  const getItemSoldPrice = (p: (typeof selectableProducts)[number]): number => {
+    if (existingPriceById.has(p.id)) {
+      return round2(existingPriceById.get(p.id)!);
+    }
+    if (p.precioVendidoReal > 0) {
+      return round2(p.precioVendidoReal);
+    }
+    return round2(p.precioFinal * Math.max(1, p.cantidad));
+  };
+
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return selectableProducts.filter((p) => {
-      if (itemBoxFilter !== 'ALL' && p.boxId !== itemBoxFilter) return false;
-      if (q && !`${p.codigo} ${p.nombre} ${p.categoria}`.toLowerCase().includes(q)) return false;
-      return true;
-    });
+    return selectableProducts
+      .filter((p) => {
+        if (itemBoxFilter !== 'ALL' && p.boxId !== itemBoxFilter) return false;
+        if (q && !`${p.codigo} ${p.nombre} ${p.categoria}`.toLowerCase().includes(q)) return false;
+        return true;
+      })
+      .sort(
+        (a, b) =>
+          a.nombre.trim().localeCompare(b.nombre.trim(), 'es', { sensitivity: 'base', numeric: true }) ||
+          a.codigo.localeCompare(b.codigo, 'es', { numeric: true })
+      );
   }, [itemBoxFilter, selectableProducts, search]);
 
   if (!sale) return null;
@@ -91,7 +112,7 @@ export const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose }) =
     const nextSum = round2(
       selectableProducts
         .filter((p) => nextIds.includes(p.id))
-        .reduce((acc, p) => acc + p.precioFinal * Math.max(1, p.cantidad), 0)
+        .reduce((acc, p) => acc + getItemSoldPrice(p), 0)
     );
     setTotalVenta(nextSum);
   };
@@ -156,6 +177,7 @@ export const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose }) =
             nombre: p.nombre,
             cantidad: Math.max(1, p.cantidad),
             precioLista: round2(p.precioFinal * Math.max(1, p.cantidad)),
+            precioAcordado: getItemSoldPrice(p),
           })),
       totalVenta: round2(totalVenta),
       entregado,
@@ -323,7 +345,7 @@ export const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose }) =
                             </div>
                           </div>
                           <span className="shrink-0 text-xs font-bold text-slate-800">
-                            {formatBsCompact(p.precioFinal * Math.max(1, p.cantidad))}
+                            {formatBsCompact(getItemSoldPrice(p))}
                           </span>
                         </button>
                       );

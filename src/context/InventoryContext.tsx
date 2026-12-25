@@ -14,7 +14,6 @@ import {
   SaleType,
 } from '../types/inventory';
 import {
-  allocateComboPrices,
   createId,
   enforceProductBusinessRules,
   formatBsCompact,
@@ -180,6 +179,7 @@ interface InventoryContextValue {
         nombre: string;
         cantidad: number;
         precioLista: number;
+        precioAcordado?: number;
       }>;
       totalVenta: number;
       entregado: boolean;
@@ -1678,16 +1678,20 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             return it;
           });
 
-      const hasCustomAllocated =
-        !isLoteLibre && resolvedInputItems.every((i) => typeof i.precioAcordado === 'number');
+      // Preserve each item's exact sold price (never auto-prorate multi-item combos)
       const allocatedItems: SaleItem[] = isLoteLibre
         ? []
-        : hasCustomAllocated
-          ? resolvedInputItems.map((i) => ({
+        : resolvedInputItems.length === 1 && payload.totalVenta > 0
+          ? [
+              {
+                ...resolvedInputItems[0],
+                precioAcordado: round2(payload.totalVenta),
+              },
+            ]
+          : resolvedInputItems.map((i) => ({
               ...i,
               precioAcordado: round2(i.precioAcordado ?? i.precioLista),
-            }))
-          : allocateComboPrices(resolvedInputItems, payload.totalVenta);
+            }));
 
       const newSale = recalculateSale({
         id: saleId,
@@ -1796,6 +1800,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           nombre: string;
           cantidad: number;
           precioLista: number;
+          precioAcordado?: number;
         }>;
         totalVenta: number;
         entregado: boolean;
@@ -1811,9 +1816,27 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           (payload.tipoVenta ?? existingSale.tipoVenta) === 'lote_libre' ||
           (payload.items.length === 0 && existingSale.tipoVenta === 'lote_libre');
 
-        const allocatedItems = isLoteLibre
+        const prevItemPriceById = new Map(
+          existingSale.items.map((it) => [it.productId, it.precioAcordado])
+        );
+        // Never auto-prorate/overwrite user-entered sold prices when editing a sale
+        const allocatedItems: SaleItem[] = isLoteLibre
           ? []
-          : allocateComboPrices(payload.items, payload.totalVenta);
+          : payload.items.length === 1
+            ? [
+                {
+                  ...payload.items[0],
+                  precioAcordado: round2(payload.totalVenta),
+                },
+              ]
+            : payload.items.map((it) => ({
+                ...it,
+                precioAcordado: round2(
+                  typeof it.precioAcordado === 'number'
+                    ? it.precioAcordado
+                    : (prevItemPriceById.get(it.productId) ?? it.precioLista)
+                ),
+              }));
         const sanitizedAbonos = payload.abonos
           .filter((a) => Number(a.montoBs) > 0)
           .map((a) => ({
@@ -2486,7 +2509,8 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               toastDetail = `${rawProd.codigo} • Monto final: ${formatBsCompact(agreedLineTotal)}`;
             }
           } else {
-            // Subcase 1b: Update existing VTA-XXXX in place (buyer, item name/codigo, and/or sold price)
+            // Subcase 1b: Update existing VTA-XXXX in place (buyer, item name/codigo, and/or exact sold price — never fallback to list price)
+            const existingSaleItemPrice = round2(rawProd.precioVendidoReal);
             const updatedItems = currentExistingSale.items.map((it) =>
               it.productId === rawProd.id
                 ? {
@@ -2495,7 +2519,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                     nombre: rawProd.nombre,
                     cantidad: qty,
                     precioLista: listLineTotal,
-                    precioAcordado: agreedLineTotal,
+                    precioAcordado: existingSaleItemPrice,
                   }
                 : it
             );
@@ -2518,7 +2542,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               toastDetail = `Monto final: ${formatBsCompact(updatedSale.totalVenta)}`;
             } else {
               toastTitle = `Producto y venta ${currentExistingSale.id} actualizados`;
-              toastDetail = `Precio vendido: ${formatBsCompact(agreedLineTotal)}`;
+              toastDetail = `Precio vendido: ${formatBsCompact(existingSaleItemPrice)}`;
             }
           }
         }
@@ -2857,32 +2881,29 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         const target = prev.sales.find((s) => s.id === saleId);
         if (!target) return prev;
         const isLoteLibre = target.tipoVenta === 'lote_libre' || target.items.length === 0;
-        const reallocatedItems = isLoteLibre
+        // Keep individual item sold prices untouched on multi-item combos
+        const nextItems: SaleItem[] = isLoteLibre
           ? []
-          : allocateComboPrices(
-              target.items.map((it) => ({
-                productId: it.productId,
-                boxId: it.boxId,
-                codigo: it.codigo,
-                nombre: it.nombre,
-                cantidad: it.cantidad,
-                precioLista: it.precioLista,
-              })),
-              cleanTotal
-            );
+          : target.items.length === 1
+            ? [{ ...target.items[0], precioAcordado: cleanTotal }]
+            : target.items;
         const updatedSale = recalculateSale({
           ...target,
-          items: reallocatedItems,
+          items: nextItems,
           totalVenta: cleanTotal,
           updatedAt: nowIso,
         });
         if (updatedSale.estadoPago === 'Pagado 100%') {
           updatedSale.fechaProximoPago = undefined;
         }
-        const affectedIds = new Set(reallocatedItems.map((i) => i.productId));
-        const stampedProducts = prev.products.map((p) =>
-          affectedIds.has(p.id) ? { ...p, updatedAt: nowIso } : p
-        );
+        const stampedProducts =
+          target.items.length === 1
+            ? prev.products.map((p) =>
+                p.id === target.items[0].productId
+                  ? { ...p, precioVendidoReal: cleanTotal, updatedAt: nowIso }
+                  : p
+              )
+            : prev.products;
         const nextSales = prev.sales.map((s) => (s.id === saleId ? updatedSale : s));
         const synced = syncProductsAndSales(stampedProducts, nextSales);
         pushToast({
@@ -3022,13 +3043,19 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         return it;
       });
 
-      const hasCustom = resolvedInputItems.every((i) => typeof i.precioAcordado === 'number');
-      const allocatedAdded: SaleItem[] = hasCustom
-        ? resolvedInputItems.map((i) => ({
-            ...i,
-            precioAcordado: round2(i.precioAcordado ?? i.precioLista),
-          }))
-        : allocateComboPrices(resolvedInputItems, payload.addedTotalVenta);
+      // Preserve each appended item's exact price (never auto-prorate multi-item combos)
+      const allocatedAdded: SaleItem[] =
+        resolvedInputItems.length === 1 && payload.addedTotalVenta > 0
+          ? [
+              {
+                ...resolvedInputItems[0],
+                precioAcordado: round2(payload.addedTotalVenta),
+              },
+            ]
+          : resolvedInputItems.map((i) => ({
+              ...i,
+              precioAcordado: round2(i.precioAcordado ?? i.precioLista),
+            }));
 
       const existingIds = new Set(existingSale.items.map((i) => i.productId));
       const newUniqueItems = allocatedAdded.filter((i) => !existingIds.has(i.productId));
@@ -3124,18 +3151,8 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const nowIso = new Date().toISOString();
       const todayIso = nowIso.slice(0, 10);
 
-      // Combine all SKU items (deduped by productId)
-      const itemMap = new Map<
-        string,
-        {
-          productId: string;
-          boxId: string;
-          codigo: string;
-          nombre: string;
-          cantidad: number;
-          precioLista: number;
-        }
-      >();
+      // Combine all SKU items (deduped by productId) preserving each item's exact sold price
+      const itemMap = new Map<string, SaleItem>();
       const loteDescriptions: string[] = [];
       let lotePiecesSum = 0;
 
@@ -3150,6 +3167,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 nombre: it.nombre,
                 cantidad: it.cantidad,
                 precioLista: it.precioLista,
+                precioAcordado: round2(it.precioAcordado),
               });
             }
           }
@@ -3162,9 +3180,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const combinedRawItems = Array.from(itemMap.values());
       const isLoteLibre = combinedRawItems.length === 0;
       const finalTotal = round2(Math.max(0.01, Number(payload.totalVenta) || 0));
-      const allocatedItems = isLoteLibre
-        ? []
-        : allocateComboPrices(combinedRawItems, finalTotal);
+      const allocatedItems: SaleItem[] = isLoteLibre ? [] : combinedRawItems;
 
       // Combine all payment records chronologically so zero paid bolivianos are lost
       const abonoMap = new Map<string, PaymentRecord>();

@@ -331,19 +331,25 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
 
   const filteredAvailable = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return eligibleProducts.filter((p) => {
-      if (itemBoxFilter !== 'ALL' && p.boxId !== itemBoxFilter) return false;
-      if (itemStatusFilter === 'VENDIDO_SIN_CLIENTE') {
-        if (p.estado !== 'Vendido (100% pagado)') return false;
-      } else if (itemStatusFilter === 'ALL') {
-        // By default hide already-sold items unless explicitly switching to "Vendidos sin cliente"
-        if (p.estado === 'Vendido (100% pagado)' && !selectedIds.includes(p.id)) return false;
-      } else if (p.estado !== itemStatusFilter) {
-        return false;
-      }
-      if (q && !`${p.codigo} ${p.nombre} ${p.categoria}`.toLowerCase().includes(q)) return false;
-      return true;
-    });
+    return eligibleProducts
+      .filter((p) => {
+        if (itemBoxFilter !== 'ALL' && p.boxId !== itemBoxFilter) return false;
+        if (itemStatusFilter === 'VENDIDO_SIN_CLIENTE') {
+          if (p.estado !== 'Vendido (100% pagado)') return false;
+        } else if (itemStatusFilter === 'ALL') {
+          // By default hide already-sold items unless explicitly switching to "Vendidos sin cliente"
+          if (p.estado === 'Vendido (100% pagado)' && !selectedIds.includes(p.id)) return false;
+        } else if (p.estado !== itemStatusFilter) {
+          return false;
+        }
+        if (q && !`${p.codigo} ${p.nombre} ${p.categoria}`.toLowerCase().includes(q)) return false;
+        return true;
+      })
+      .sort(
+        (a, b) =>
+          a.nombre.trim().localeCompare(b.nombre.trim(), 'es', { sensitivity: 'base', numeric: true }) ||
+          a.codigo.localeCompare(b.codigo, 'es', { numeric: true })
+      );
   }, [eligibleProducts, itemBoxFilter, itemStatusFilter, search, selectedIds]);
 
   if (!open) return null;
@@ -585,7 +591,8 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
               codigo: p.codigo,
               nombre: p.nombre,
               cantidad: sellQty,
-              precioLista: round2(unitPrice * sellQty),
+              precioLista: round2(p.precioFinal * sellQty),
+              precioAcordado: round2(unitPrice * sellQty),
             };
           });
 

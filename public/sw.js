@@ -1,4 +1,4 @@
-const CACHE_NAME = 'amazing-goldstore-pwa-v10';
+const CACHE_NAME = 'amazing-goldstore-pwa-v11';
 const CORE_ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {

@@ -340,10 +340,21 @@ export function computeProductMetrics(
     const sale = salesById.get(product.ventaId)!;
     const saleItem = sale.items.find((i) => i.productId === product.id);
     const itemTotal = saleItem ? saleItem.precioAcordado : product.precioVendidoReal;
+    const sumSaleItems = round2(
+      sale.items.reduce((acc, i) => acc + Math.max(0, i.precioAcordado), 0)
+    );
+    const effectiveShare =
+      saleItem && sumSaleItems > 0 && Math.abs(sumSaleItems - sale.totalVenta) > 0.01
+        ? round2((itemTotal / sumSaleItems) * sale.totalVenta)
+        : itemTotal;
     const paidRatio =
-      sale.totalVenta > 0 ? Math.min(1, sale.totalPagado / sale.totalVenta) : sale.totalPagado > 0 ? 1 : 0;
-    cobradoRealItem = round2(itemTotal * paidRatio);
-    porCobrarItem = round2(Math.max(0, itemTotal - cobradoRealItem));
+      sale.totalVenta > 0
+        ? Math.min(1, sale.totalPagado / sale.totalVenta)
+        : sale.totalPagado > 0
+          ? 1
+          : 0;
+    cobradoRealItem = round2(effectiveShare * paidRatio);
+    porCobrarItem = round2(Math.max(0, effectiveShare - cobradoRealItem));
   } else if (product.estado === 'Vendido (100% pagado)') {
     cobradoRealItem = round2(product.precioVendidoReal > 0 ? product.precioVendidoReal : totalFinal);
     porCobrarItem = 0;
