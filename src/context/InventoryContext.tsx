@@ -4644,17 +4644,84 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         if (!Array.isArray(parsed.boxes) || !Array.isArray(parsed.products)) {
           throw new Error('Formato JSON inválido.');
         }
+        const nowIso = new Date().toISOString();
         const synced = syncProductsAndSales(parsed.products, parsed.sales ?? []);
-        setState({
+
+        // Deduplicate clients by lowercase trimmed name & auto-add any buyer referenced in sales/products
+        const clientMap = new Map<string, ClientRecord>();
+        for (const c of parsed.clients ?? []) {
+          const cleanName = (c?.nombre ?? '').trim();
+          if (!cleanName) continue;
+          const key = cleanName.toLowerCase();
+          const existing = clientMap.get(key);
+          if (!existing) {
+            clientMap.set(key, {
+              ...c,
+              nombre: cleanName,
+              telefono: (c.telefono ?? '').trim(),
+              notas: c.notas?.trim() || undefined,
+              updatedAt: c.updatedAt || nowIso,
+            });
+          } else {
+            clientMap.set(key, {
+              ...existing,
+              telefono: existing.telefono || (c.telefono ?? '').trim(),
+              notas: existing.notas || c.notas?.trim() || undefined,
+            });
+          }
+        }
+        for (const s of synced.sales) {
+          const cleanName = (s.cliente ?? '').trim();
+          if (!cleanName) continue;
+          const key = cleanName.toLowerCase();
+          const existing = clientMap.get(key);
+          if (!existing) {
+            clientMap.set(key, {
+              id: createId('cli'),
+              nombre: cleanName,
+              telefono: (s.telefono ?? '').trim(),
+              updatedAt: nowIso,
+            });
+          } else if (!existing.telefono && s.telefono?.trim()) {
+            clientMap.set(key, { ...existing, telefono: s.telefono.trim() });
+          }
+        }
+        const dedupedClients = Array.from(clientMap.values());
+
+        // Remove all active imported IDs from deletedIds so Drive sync never re-deletes them
+        const activeSaleIds = new Set(synced.sales.map((s) => s.id));
+        const activeProdIds = new Set(synced.products.map((p) => p.id));
+        const activeBoxIds = new Set(parsed.boxes.map((b) => b.id));
+        const activeClientIds = new Set(dedupedClients.map((c) => c.id));
+        const cleanedDeletedIds = {
+          boxes: (parsed.deletedIds?.boxes ?? []).filter((id) => !activeBoxIds.has(id)),
+          products: (parsed.deletedIds?.products ?? []).filter((id) => !activeProdIds.has(id)),
+          sales: (parsed.deletedIds?.sales ?? []).filter((id) => !activeSaleIds.has(id)),
+          payments: parsed.deletedIds?.payments ?? [],
+          clients: (parsed.deletedIds?.clients ?? []).filter((id) => !activeClientIds.has(id)),
+        };
+
+        setState((prev) => ({
           ...EMPTY_APP_STATE,
           ...parsed,
+          updatedAt: nowIso,
           products: synced.products,
           sales: synced.sales,
-        });
+          clients: dedupedClients,
+          deletedIds: cleanedDeletedIds,
+          cloudConfig: {
+            ...prev.cloudConfig,
+            ...(parsed.cloudConfig ?? {}),
+            googleClientId:
+              parsed.cloudConfig?.googleClientId?.trim() || prev.cloudConfig.googleClientId,
+            driveFolderId:
+              parsed.cloudConfig?.driveFolderId?.trim() || prev.cloudConfig.driveFolderId,
+          },
+        }));
         pushToast({
           type: 'success',
           title: 'Respaldo JSON restaurado',
-          detail: `${parsed.boxes.length} cajas, ${synced.products.length} productos, ${synced.sales.length} ventas.`,
+          detail: `${parsed.boxes.length} cajas, ${synced.products.length} productos, ${synced.sales.length} ventas y ${dedupedClients.length} clientes.`,
         });
       } catch (err) {
         pushToast({

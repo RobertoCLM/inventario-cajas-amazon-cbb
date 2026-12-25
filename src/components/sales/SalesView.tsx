@@ -113,6 +113,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
   const {
     state,
     selectedBoxId,
+    setSelectedBoxId,
     toggleSaleDelivered,
     updatePaymentInSale,
     deletePaymentFromSale,
@@ -652,6 +653,24 @@ export const SalesView: React.FC<SalesViewProps> = ({
           </button>
         ))}
       </div>
+
+      {/* Box-filter visibility banner so filtering by another box never hides CAJA-01 sales silently */}
+      {subTab === 'operaciones' && selectedBoxId !== 'ALL' && state.sales.length > filteredSales.length && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50/85 px-4 py-2.5 text-xs text-amber-950 shadow-sm">
+          <span>
+            Filtrado por <strong>{boxMap.get(selectedBoxId)?.codigo ?? selectedBoxId}</strong>: mostrando{' '}
+            <strong>{filteredSales.length}</strong> de <strong>{state.sales.length}</strong> operaciones (
+            <strong>{state.sales.length - filteredSales.length}</strong> en otras cajas).
+          </span>
+          <button
+            type="button"
+            onClick={() => setSelectedBoxId('ALL')}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-amber-700"
+          >
+            Ver todas las cajas
+          </button>
+        </div>
+      )}
 
       {/* KPI Strip — compact 3-col on mobile so sales appear above the fold */}
       <div className="grid grid-cols-3 gap-2 sm:gap-4">

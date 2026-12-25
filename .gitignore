@@ -9,3 +9,5 @@ fotos/
 FOTOS CAJAS/
 /*.xlsx
 !public/samples/*.xlsx
+Inventario_Amazon_Cochabamba*/
+respaldo_*.json
