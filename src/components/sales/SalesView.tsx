@@ -150,6 +150,83 @@ export const SalesView: React.FC<SalesViewProps> = ({
     }
   };
 
+  // Shared, readable list of items inside a sale: code badge + final price on the first line,
+  // full product name wrapped (up to 2 lines) underneath so prices NEVER overlap the text.
+  const renderSaleItems = (sale: Sale) => (
+    <ul className="flex w-full min-w-0 flex-col gap-1.5">
+      {sale.items.map((it) => {
+        const isEditingChipPrice =
+          editingItemPrice?.saleId === sale.id && editingItemPrice?.productId === it.productId;
+        return (
+          <li
+            key={it.productId}
+            className="min-w-0 rounded-xl bg-white/85 px-2.5 py-2 ring-1 ring-slate-200/80"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="shrink-0 rounded-md bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-wide text-white">
+                  {it.codigo}
+                </span>
+                {it.cantidad > 1 && (
+                  <span className="shrink-0 rounded bg-sky-100 px-1 py-0.5 text-[10px] font-bold text-sky-800">
+                    x{it.cantidad}
+                  </span>
+                )}
+              </div>
+              {isEditingChipPrice ? (
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  autoFocus
+                  value={editingItemPrice.draft}
+                  onChange={(e) =>
+                    setEditingItemPrice((curr) =>
+                      curr ? { ...curr, draft: e.target.value } : null
+                    )
+                  }
+                  onBlur={() => commitItemPriceEdit(sale.id, it.productId, it.precioAcordado)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitItemPriceEdit(sale.id, it.productId, it.precioAcordado);
+                    } else if (e.key === 'Escape') {
+                      setEditingItemPrice(null);
+                    }
+                  }}
+                  onFocus={(e) => e.target.select()}
+                  className="w-20 shrink-0 rounded-md border border-emerald-400 bg-white px-1.5 py-0.5 text-right text-xs font-extrabold text-emerald-800 focus:outline-none"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditingItemPrice({
+                      saleId: sale.id,
+                      productId: it.productId,
+                      draft: String(it.precioAcordado),
+                    })
+                  }
+                  title="Toca para editar el monto final vendido de este producto"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-emerald-50 px-2 py-0.5 text-xs font-extrabold tabular-nums text-emerald-800 ring-1 ring-emerald-200 transition hover:bg-emerald-100"
+                >
+                  <span>{formatBsCompact(it.precioAcordado)}</span>
+                  <Edit3 className="h-3 w-3 text-emerald-600" />
+                </button>
+              )}
+            </div>
+            <p
+              className="mt-1 line-clamp-2 break-words text-[12px] font-semibold leading-snug text-slate-800"
+              title={it.nombre}
+            >
+              {it.nombre}
+            </p>
+          </li>
+        );
+      })}
+    </ul>
+  );
+
   const toggleSelectSale = (saleId: string) => {
     setSelectedSaleIds((prev) =>
       prev.includes(saleId) ? prev.filter((id) => id !== saleId) : [...prev, saleId]
@@ -553,31 +630,31 @@ export const SalesView: React.FC<SalesViewProps> = ({
       </div>
 
       {/* KPI Strip — compact 3-col on mobile so sales appear above the fold */}
-      <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
-        <div className="mac-tile rounded-2xl p-3 sm:p-4">
+      <div className="grid grid-cols-3 gap-2 sm:gap-4">
+        <div className="mac-tile min-w-0 rounded-2xl p-2.5 sm:p-4">
           <div className="flex items-center justify-between text-[10px] font-bold uppercase text-slate-500 sm:text-xs">
             <span className="truncate">Total Ventas</span>
             <span className="mac-squircle hidden h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 to-blue-600 text-white sm:flex">
               <ShoppingBag className="h-3.5 w-3.5" />
             </span>
           </div>
-          <p className="mt-1 text-sm font-extrabold text-slate-900 sm:mt-2 sm:text-2xl">
+          <p className="mt-1 truncate text-[13px] font-extrabold tabular-nums text-slate-900 sm:mt-2 sm:text-2xl">
             <span className="sm:hidden">{formatBsCompact(metrics.totalVendido)}</span>
             <span className="hidden sm:inline">{formatBs(metrics.totalVendido)}</span>
           </p>
-          <p className="mt-0.5 text-[10px] text-slate-500 sm:mt-1 sm:text-[11px]">
+          <p className="mt-0.5 truncate text-[10px] text-slate-500 sm:mt-1 sm:text-[11px]">
             {filteredSales.length} op.
           </p>
         </div>
 
-        <div className="mac-tile rounded-2xl border-emerald-200/80 bg-gradient-to-br from-emerald-50/80 via-white/75 to-teal-50/55 p-3 sm:p-4">
+        <div className="mac-tile min-w-0 rounded-2xl border-emerald-200/80 bg-gradient-to-br from-emerald-50/80 via-white/75 to-teal-50/55 p-2.5 sm:p-4">
           <div className="flex items-center justify-between text-[10px] font-bold uppercase text-emerald-700 sm:text-xs">
             <span className="truncate">Cobrado</span>
             <span className="mac-squircle hidden h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 text-white sm:flex">
               <Wallet className="h-3.5 w-3.5" />
             </span>
           </div>
-          <p className="mt-1 text-sm font-extrabold text-emerald-800 sm:mt-2 sm:text-2xl">
+          <p className="mt-1 truncate text-[13px] font-extrabold tabular-nums text-emerald-800 sm:mt-2 sm:text-2xl">
             <span className="sm:hidden">{formatBsCompact(metrics.totalPagado)}</span>
             <span className="hidden sm:inline">{formatBs(metrics.totalPagado)}</span>
           </p>
@@ -586,14 +663,14 @@ export const SalesView: React.FC<SalesViewProps> = ({
           </p>
         </div>
 
-        <div className="mac-tile rounded-2xl border-amber-200/80 bg-gradient-to-br from-amber-50/80 via-white/75 to-orange-50/55 p-3 sm:p-4">
+        <div className="mac-tile min-w-0 rounded-2xl border-amber-200/80 bg-gradient-to-br from-amber-50/80 via-white/75 to-orange-50/55 p-2.5 sm:p-4">
           <div className="flex items-center justify-between text-[10px] font-bold uppercase text-amber-800 sm:text-xs">
             <span className="truncate">Por Cobrar</span>
             <span className="mac-squircle hidden h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-white sm:flex">
               <Coins className="h-3.5 w-3.5" />
             </span>
           </div>
-          <p className="mt-1 text-sm font-extrabold text-amber-900 sm:mt-2 sm:text-2xl">
+          <p className="mt-1 truncate text-[13px] font-extrabold tabular-nums text-amber-900 sm:mt-2 sm:text-2xl">
             <span className="sm:hidden">{formatBsCompact(metrics.saldoPendiente)}</span>
             <span className="hidden sm:inline">{formatBs(metrics.saldoPendiente)}</span>
           </p>
@@ -757,18 +834,18 @@ export const SalesView: React.FC<SalesViewProps> = ({
                         </span>
                       </div>
 
-                      <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-2.5 text-center text-xs">
+                      <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-2.5 text-center text-xs [&>div]:min-w-0">
                         <div>
-                          <span className="block text-[10px] text-slate-400">Compras</span>
-                          <strong className="text-slate-800">{c.comprasCount}</strong>
+                          <span className="block truncate text-[10px] text-slate-400">Compras</span>
+                          <strong className="block truncate tabular-nums text-slate-800">{c.comprasCount}</strong>
                         </div>
                         <div>
-                          <span className="block text-[10px] text-slate-400">Histórico</span>
-                          <strong className="text-slate-900">{formatBsCompact(c.totalComprado)}</strong>
+                          <span className="block truncate text-[10px] text-slate-400">Histórico</span>
+                          <strong className="block truncate tabular-nums text-slate-900">{formatBsCompact(c.totalComprado)}</strong>
                         </div>
                         <div>
-                          <span className="block text-[10px] text-amber-700">Deuda Hoy</span>
-                          <strong className={c.deudaActual > 0 ? 'text-amber-700' : 'text-emerald-700'}>
+                          <span className="block truncate text-[10px] text-amber-700">Deuda Hoy</span>
+                          <strong className={`block truncate tabular-nums ${c.deudaActual > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
                             {formatBsCompact(c.deudaActual)}
                           </strong>
                         </div>
@@ -780,7 +857,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                           return (
                             <div
                               key={s.id}
-                              className="flex items-center justify-between gap-1.5 rounded-lg bg-slate-50/80 px-2.5 py-1.5 text-[11px]"
+                              className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg bg-slate-50/80 px-2.5 py-1.5 text-[11px]"
                             >
                               <button
                                 type="button"
@@ -792,7 +869,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                                   setSubTab('operaciones');
                                 }}
                                 title="Ver esta venta / lote en Operaciones"
-                                className="flex min-w-0 items-center gap-1.5 text-left hover:text-brand-700"
+                                className="flex min-w-0 flex-1 items-center gap-1.5 text-left hover:text-brand-700"
                               >
                                 {s.loteNombre && (
                                   <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-900">
@@ -806,7 +883,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                                   ({s.fecha})
                                 </span>
                               </button>
-                              <div className="flex shrink-0 items-center gap-2">
+                              <div className="flex shrink-0 items-center gap-2 tabular-nums">
                                 {isEditingThisClientSale ? (
                                   <input
                                     type="number"
@@ -1363,82 +1440,12 @@ export const SalesView: React.FC<SalesViewProps> = ({
                               </span>
                             )}
                           </div>
-                          <p className="mt-1 font-semibold text-slate-800">
+                          <p className="mt-1 break-words font-semibold leading-snug text-slate-800">
                             {sale.loteDescripcion || 'Lote surtido'}
                           </p>
                         </div>
                       ) : (
-                        <div className="flex flex-col gap-1.5">
-                          {sale.items.map((it) => {
-                            const isEditingChipPrice =
-                              editingItemPrice?.saleId === sale.id &&
-                              editingItemPrice?.productId === it.productId;
-                            return (
-                              <div
-                                key={it.productId}
-                                className="flex items-center justify-between gap-2 rounded-lg bg-white px-2 py-1 text-[11px] text-slate-700 ring-1 ring-slate-200"
-                              >
-                                <div className="flex min-w-0 items-center gap-1.5">
-                                  <span className="shrink-0 font-mono font-bold text-slate-900">
-                                    {it.codigo}
-                                  </span>
-                                  <span className="truncate">{it.nombre}</span>
-                                </div>
-                                {isEditingChipPrice ? (
-                                  <input
-                                    type="number"
-                                    min={0}
-                                    step="any"
-                                    autoFocus
-                                    value={editingItemPrice.draft}
-                                    onChange={(e) =>
-                                      setEditingItemPrice((curr) =>
-                                        curr ? { ...curr, draft: e.target.value } : null
-                                      )
-                                    }
-                                    onBlur={() =>
-                                      commitItemPriceEdit(
-                                        sale.id,
-                                        it.productId,
-                                        it.precioAcordado
-                                      )
-                                    }
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter') {
-                                        e.preventDefault();
-                                        commitItemPriceEdit(
-                                          sale.id,
-                                          it.productId,
-                                          it.precioAcordado
-                                        );
-                                      } else if (e.key === 'Escape') {
-                                        setEditingItemPrice(null);
-                                      }
-                                    }}
-                                    onFocus={(e) => e.target.select()}
-                                    className="w-16 shrink-0 rounded border border-emerald-400 bg-white px-1 py-0.5 text-right text-[11px] font-extrabold text-emerald-800 focus:outline-none"
-                                  />
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setEditingItemPrice({
-                                        saleId: sale.id,
-                                        productId: it.productId,
-                                        draft: String(it.precioAcordado),
-                                      })
-                                    }
-                                    title="Toca para editar el monto final vendido de este producto"
-                                    className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-emerald-50 px-1.5 py-0.5 font-extrabold text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-100"
-                                  >
-                                    <span>{formatBsCompact(it.precioAcordado)}</span>
-                                    <Edit3 className="h-2.5 w-2.5 text-emerald-600" />
-                                  </button>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
+                        renderSaleItems(sale)
                       )}
                       {dueBadge && (
                         <span
@@ -1450,9 +1457,9 @@ export const SalesView: React.FC<SalesViewProps> = ({
                     </div>
 
                     {/* Financial Strip (Total Final editable inline!) */}
-                    <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-100 bg-white p-2 text-center text-xs">
+                    <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-100 bg-white p-2 text-center text-[11px] sm:text-xs [&>div]:min-w-0 [&>div]:overflow-hidden">
                       <div>
-                        <span className="block text-[9px] uppercase text-slate-400">
+                        <span className="block truncate text-[9px] uppercase text-slate-400">
                           Precio Final
                         </span>
                         {isEditingTotal ? (
@@ -1472,7 +1479,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                                   setEditingTotalSaleId(null);
                                 }
                               }}
-                              className="w-16 rounded border border-brand-400 bg-white px-1 py-0.5 text-center text-xs font-bold text-brand-900"
+                              className="w-14 rounded border border-brand-400 bg-white px-1 py-0.5 text-center text-xs font-bold tabular-nums text-brand-900"
                             />
                             <button
                               type="button"
@@ -1494,27 +1501,27 @@ export const SalesView: React.FC<SalesViewProps> = ({
                               setDraftTotalBs(sale.totalVenta);
                             }}
                             title="Toca para editar el Precio Final acordado"
-                            className="inline-flex items-center gap-0.5 font-extrabold text-slate-900 underline decoration-slate-300 decoration-dashed underline-offset-2 hover:text-brand-700"
+                            className="inline-flex max-w-full items-center justify-center gap-0.5 whitespace-nowrap text-[11px] font-extrabold tabular-nums text-slate-900 underline decoration-slate-300 decoration-dashed underline-offset-2 hover:text-brand-700 sm:text-xs"
                           >
-                            {formatBs(sale.totalVenta)}
-                            <Edit3 className="h-2.5 w-2.5 text-slate-400" />
+                            <span className="truncate">{formatBsCompact(sale.totalVenta)}</span>
+                            <Edit3 className="h-2.5 w-2.5 shrink-0 text-slate-400" />
                           </button>
                         )}
                       </div>
                       <div>
-                        <span className="block text-[9px] uppercase text-emerald-700">
+                        <span className="block truncate text-[9px] uppercase text-emerald-700">
                           Pagado ({paidPct}%)
                         </span>
-                        <strong className="text-emerald-700">{formatBs(sale.totalPagado)}</strong>
+                        <strong className="block truncate tabular-nums text-emerald-700">{formatBsCompact(sale.totalPagado)}</strong>
                       </div>
                       <div>
-                        <span className="block text-[9px] uppercase text-amber-700">Saldo</span>
+                        <span className="block truncate text-[9px] uppercase text-amber-700">Saldo</span>
                         <strong
-                          className={
+                          className={`block truncate tabular-nums ${
                             sale.saldoPendiente > 0 ? 'text-amber-700' : 'text-slate-400'
-                          }
+                          }`}
                         >
-                          {formatBs(sale.saldoPendiente)}
+                          {formatBsCompact(sale.saldoPendiente)}
                         </strong>
                       </div>
                     </div>
@@ -1616,15 +1623,15 @@ export const SalesView: React.FC<SalesViewProps> = ({
                                 return (
                                   <div
                                     key={it.productId}
-                                    className="flex items-center justify-between gap-2 py-1.5 text-xs"
+                                    className="flex items-start justify-between gap-2 py-2 text-xs"
                                   >
-                                    <div className="min-w-0">
-                                      <span className="font-mono text-[11px] font-bold text-slate-800">
+                                    <div className="min-w-0 flex-1">
+                                      <span className="inline-block rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
                                         {it.codigo}
-                                      </span>{' '}
-                                      <span className="truncate text-[11px] text-slate-600">
-                                        {it.nombre}
                                       </span>
+                                      <p className="mt-0.5 line-clamp-2 break-words text-[11px] leading-snug text-slate-700">
+                                        {it.nombre}
+                                      </p>
                                     </div>
                                     {isEditingThisItem ? (
                                       <input
@@ -1654,7 +1661,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                                           }
                                         }}
                                         onFocus={(e) => e.target.select()}
-                                        className="w-16 rounded border border-brand-400 bg-white px-1.5 py-0.5 text-right text-xs font-extrabold text-brand-900"
+                                        className="w-16 shrink-0 rounded border border-brand-400 bg-white px-1.5 py-0.5 text-right text-xs font-extrabold tabular-nums text-brand-900"
                                       />
                                     ) : (
                                       <button
@@ -1666,7 +1673,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                                             draft: String(it.precioAcordado),
                                           })
                                         }
-                                        className="shrink-0 font-extrabold text-slate-900 underline decoration-slate-300 decoration-dashed underline-offset-2 hover:text-brand-700"
+                                        className="shrink-0 whitespace-nowrap rounded-md bg-emerald-50 px-1.5 py-0.5 text-[11px] font-extrabold tabular-nums text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-100"
                                       >
                                         {formatBsCompact(it.precioAcordado)}
                                       </button>
@@ -1782,17 +1789,17 @@ export const SalesView: React.FC<SalesViewProps> = ({
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-600">
-                    <th className="w-8 px-2 py-2.5 text-center" title="Selecciona 2 o más ventas para agruparlas en 1 solo Lote / Combo">
+                    <th className="w-7 px-1.5 py-2.5 text-center" title="Selecciona 2 o más ventas para agruparlas en 1 solo Lote / Combo">
                       <Boxes className="mx-auto h-3.5 w-3.5 text-slate-400" />
                     </th>
-                    <th className="px-2.5 py-2.5">ID / Fecha</th>
-                    <th className="px-2.5 py-2.5">Cliente</th>
-                    <th className="px-2.5 py-2.5">Ítems o Lote</th>
-                    <th className="px-2.5 py-2.5 text-right">Precio Final</th>
-                    <th className="px-2.5 py-2.5 text-right">Pagado</th>
-                    <th className="px-2.5 py-2.5 text-right">Saldo</th>
-                    <th className="px-2.5 py-2.5">Estado</th>
-                    <th className="px-2.5 py-2.5 text-right">Acciones</th>
+                    <th className="px-1.5 py-2.5">ID / Fecha</th>
+                    <th className="px-1.5 py-2.5">Cliente</th>
+                    <th className="px-2 py-2.5">Ítems o Lote</th>
+                    <th className="px-1.5 py-2.5 text-right">Precio</th>
+                    <th className="px-1.5 py-2.5 text-right">Pagado</th>
+                    <th className="px-1.5 py-2.5 text-right">Saldo</th>
+                    <th className="px-1.5 py-2.5">Estado</th>
+                    <th className="sticky right-0 z-10 bg-slate-50/95 px-2 py-2.5 text-right backdrop-blur-md shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.1)]">Acciones</th>
                   </tr>
                 </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1830,7 +1837,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                           isSelectedForMerge ? 'bg-amber-50/60' : ''
                         }`}
                       >
-                        <td className="px-2 py-2.5 text-center">
+                        <td className="px-1.5 py-2.5 text-center">
                           <input
                             type="checkbox"
                             checked={isSelectedForMerge}
@@ -1839,7 +1846,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                             className="h-3.5 w-3.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
                           />
                         </td>
-                        <td className="whitespace-nowrap px-2.5 py-2.5">
+                        <td className="whitespace-nowrap px-1.5 py-2.5">
                           <div className="flex items-center gap-1.5">
                             <span className="font-mono font-bold text-slate-900">{sale.id}</span>
                           </div>
@@ -1868,14 +1875,14 @@ export const SalesView: React.FC<SalesViewProps> = ({
                           </select>
                         </td>
 
-                        <td className="max-w-[140px] px-2.5 py-2.5">
+                        <td className="max-w-[105px] px-1.5 py-2.5">
                           <p className="truncate font-bold text-slate-900">{sale.cliente}</p>
                           {sale.telefono && (
                             <p className="truncate text-[10px] text-slate-500">{sale.telefono}</p>
                           )}
                         </td>
 
-                        <td className="max-w-[195px] px-2.5 py-2.5">
+                        <td className="min-w-[205px] max-w-[265px] px-2 py-2.5">
                           {isLoteLibre ? (
                             <div>
                               <div className="flex flex-wrap items-center gap-1.5">
@@ -1893,94 +1900,23 @@ export const SalesView: React.FC<SalesViewProps> = ({
                                   </span>
                                 )}
                               </div>
-                              <p className="mt-1 font-semibold text-slate-800">
+                              <p className="mt-1 break-words font-semibold leading-snug text-slate-800">
                                 {sale.loteDescripcion || 'Lote surtido para cliente'}
                               </p>
                             </div>
                           ) : (
                             <>
-                              <div className="flex flex-col gap-1">
-                                {sale.items.map((it) => {
-                                  const isEditingChipPrice =
-                                    editingItemPrice?.saleId === sale.id &&
-                                    editingItemPrice?.productId === it.productId;
-                                  return (
-                                    <div
-                                      key={it.productId}
-                                      className="flex items-center justify-between gap-1.5 rounded-md bg-slate-100/90 px-2 py-1 text-[11px] text-slate-700"
-                                      title={`${it.nombre} — Monto final vendido: ${formatBs(it.precioAcordado)}`}
-                                    >
-                                      <div className="flex min-w-0 items-center gap-1">
-                                        <span className="shrink-0 font-mono font-bold text-slate-900">
-                                          {it.codigo}
-                                        </span>
-                                        <span className="max-w-[95px] truncate">{it.nombre}</span>
-                                      </div>
-                                      {isEditingChipPrice ? (
-                                        <input
-                                          type="number"
-                                          min={0}
-                                          step="any"
-                                          autoFocus
-                                          value={editingItemPrice.draft}
-                                          onChange={(e) =>
-                                            setEditingItemPrice((curr) =>
-                                              curr ? { ...curr, draft: e.target.value } : null
-                                            )
-                                          }
-                                          onBlur={() =>
-                                            commitItemPriceEdit(
-                                              sale.id,
-                                              it.productId,
-                                              it.precioAcordado
-                                            )
-                                          }
-                                          onKeyDown={(e) => {
-                                            if (e.key === 'Enter') {
-                                              e.preventDefault();
-                                              commitItemPriceEdit(
-                                                sale.id,
-                                                it.productId,
-                                                it.precioAcordado
-                                              );
-                                            } else if (e.key === 'Escape') {
-                                              setEditingItemPrice(null);
-                                            }
-                                          }}
-                                          onFocus={(e) => e.target.select()}
-                                          className="w-16 shrink-0 rounded border border-emerald-400 bg-white px-1 py-0.5 text-right text-[11px] font-extrabold text-emerald-800 focus:outline-none"
-                                        />
-                                      ) : (
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            setEditingItemPrice({
-                                              saleId: sale.id,
-                                              productId: it.productId,
-                                              draft: String(it.precioAcordado),
-                                            })
-                                          }
-                                          title="Clic para editar el monto final vendido de este producto"
-                                          className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 font-extrabold text-emerald-800 ring-1 ring-emerald-200 transition hover:bg-emerald-100"
-                                        >
-                                          <span>{formatBsCompact(it.precioAcordado)}</span>
-                                          <Edit3 className="h-2.5 w-2.5 text-emerald-600" />
-                                        </button>
-                                      )}
-                                    </div>
-                                  );
-                                })}
-                              </div>
                               {sale.items.length > 1 && (
-                                <span className="mt-1 inline-block text-[10px] font-bold uppercase text-brand-600">
-                                  Combo ({sale.items.length} ítems)
+                                <span className="mb-1.5 inline-flex items-center gap-1 rounded-md bg-brand-50 px-2 py-0.5 text-[10px] font-bold uppercase text-brand-700 ring-1 ring-brand-200/70">
+                                  <Boxes className="h-3 w-3" /> Combo • {sale.items.length} ítems
                                 </span>
                               )}
+                              {renderSaleItems(sale)}
                             </>
                           )}
                         </td>
 
-                        <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-bold text-slate-900">
+                        <td className="whitespace-nowrap px-1.5 py-2.5 text-right text-[11px] font-bold tabular-nums text-slate-900">
                           {isEditingTotal ? (
                             <div className="inline-flex items-center justify-end gap-1">
                               <input
@@ -2030,17 +1966,17 @@ export const SalesView: React.FC<SalesViewProps> = ({
                               title="Clic para editar el Precio Final directamente"
                               className="group inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-bold text-slate-900 transition hover:bg-brand-50 hover:text-brand-700"
                             >
-                              <span>{formatBs(sale.totalVenta)}</span>
+                              <span>{formatBsCompact(sale.totalVenta)}</span>
                               <Edit3 className="h-3 w-3 text-slate-300 transition group-hover:text-brand-600" />
                             </button>
                           )}
                         </td>
 
-                        <td className="whitespace-nowrap px-2.5 py-2.5 text-right">
+                        <td className="whitespace-nowrap px-1.5 py-2.5 text-right text-[11px] tabular-nums">
                           <div className="font-bold text-emerald-700">
-                            {formatBs(sale.totalPagado)}
+                            {formatBsCompact(sale.totalPagado)}
                           </div>
-                          <div className="ml-auto mt-1 h-1.5 w-16 overflow-hidden rounded-full bg-slate-200">
+                          <div className="ml-auto mt-1 h-1.5 w-12 overflow-hidden rounded-full bg-slate-200">
                             <div
                               className="h-full rounded-full bg-emerald-500"
                               style={{ width: `${paidPct}%` }}
@@ -2052,14 +1988,14 @@ export const SalesView: React.FC<SalesViewProps> = ({
                         </td>
 
                         <td
-                          className={`whitespace-nowrap px-2.5 py-2.5 text-right font-extrabold ${
+                          className={`whitespace-nowrap px-1.5 py-2.5 text-right text-[11px] font-extrabold tabular-nums ${
                             sale.saldoPendiente > 0 ? 'text-amber-700' : 'text-slate-400'
                           }`}
                         >
-                          {formatBs(sale.saldoPendiente)}
+                          {formatBsCompact(sale.saldoPendiente)}
                         </td>
 
-                        <td className="px-2.5 py-2.5">
+                        <td className="px-1.5 py-2.5">
                           <div className="flex flex-col gap-1">
                             <span
                               className={`inline-flex w-fit items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-bold ${PAY_STATUS_BADGE[sale.estadoPago]}`}
@@ -2110,7 +2046,11 @@ export const SalesView: React.FC<SalesViewProps> = ({
                           </div>
                         </td>
 
-                        <td className="whitespace-nowrap px-2 py-2.5 text-right">
+                        <td
+                          className={`sticky right-0 z-10 whitespace-nowrap px-1.5 py-2.5 text-right backdrop-blur-md shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.1)] ${
+                            isSelectedForMerge ? 'bg-amber-50/95' : 'bg-white/95'
+                          }`}
+                        >
                           <div className="inline-flex items-center divide-x divide-slate-200/90 overflow-hidden rounded-xl border border-slate-200/90 bg-slate-50/80">
                             {sale.saldoPendiente > 0 && (
                               <>
@@ -2118,7 +2058,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                                   type="button"
                                   onClick={() => setPaymentTargetSale(sale)}
                                   title="Registrar siguiente pago / abono"
-                                  className="inline-flex items-center gap-1 bg-emerald-600 px-2 py-1.5 text-[10px] font-bold text-white transition hover:bg-emerald-700"
+                                  className="inline-flex items-center gap-1 bg-emerald-600 px-1.5 py-1.5 text-[10px] font-bold text-white transition hover:bg-emerald-700"
                                 >
                                   <CreditCard className="h-3 w-3" />
                                   Abonar
@@ -2140,9 +2080,9 @@ export const SalesView: React.FC<SalesViewProps> = ({
                                 setExpandedSaleId(isExpanded ? null : sale.id)
                               }
                               title="Ver historial completo de pagos y fechas"
-                              className="inline-flex items-center gap-0.5 px-2 py-1.5 text-[10px] font-semibold text-slate-700 transition hover:bg-white"
+                              className="inline-flex items-center gap-0.5 px-1.5 py-1.5 text-[10px] font-semibold text-slate-700 transition hover:bg-white"
                             >
-                              Pagos ({sale.abonos.length})
+                              {sale.abonos.length}p
                               {isExpanded ? (
                                 <ChevronUp className="h-3 w-3" />
                               ) : (

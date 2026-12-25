@@ -917,7 +917,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             <div className="mt-3.5 grid grid-cols-2 gap-2.5 lg:grid-cols-3">
               {/* 1. PRIMARY HIGHLIGHTED: Utilidad Neta Real (Vendido − Costo Caja) */}
               <div
-                className={`mac-tile rounded-2xl p-3.5 ${
+                className={`mac-tile min-w-0 rounded-2xl p-3 sm:p-3.5 ${
                   boxSummary.utilidadNetaVendida >= 0
                     ? 'border-emerald-300/85 bg-gradient-to-br from-emerald-50/90 via-white/80 to-teal-50/75 ring-1 ring-emerald-300/55'
                     : 'border-rose-300/85 bg-gradient-to-br from-rose-50/90 via-white/80 to-amber-50/65 ring-1 ring-rose-300/55'
@@ -942,7 +942,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   </span>
                 </div>
                 <span
-                  className={`mt-1 block text-lg font-extrabold tracking-tight sm:text-xl ${
+                  className={`mt-1 block truncate text-base font-extrabold tracking-tight tabular-nums sm:text-xl ${
                     boxSummary.utilidadNetaVendida >= 0 ? 'text-emerald-800' : 'text-rose-700'
                   }`}
                 >
@@ -959,7 +959,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               </div>
 
               {/* 2. Cobrado Real en Caja */}
-              <div className="mac-tile rounded-2xl p-3.5">
+              <div className="mac-tile min-w-0 rounded-2xl p-3 sm:p-3.5">
                 <div className="flex items-start justify-between gap-2">
                   <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">
                     Cobrado Real en Caja
@@ -968,7 +968,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     <Wallet className="h-3.5 w-3.5" />
                   </span>
                 </div>
-                <span className="mt-1 block text-lg font-extrabold tracking-tight text-slate-900 sm:text-xl">
+                <span className="mt-1 block truncate text-base font-extrabold tracking-tight tabular-nums text-slate-900 sm:text-xl">
                   {formatBs(boxSummary.ingresoCobradoReal)}
                 </span>
                 <span className="block text-[10px] font-medium text-emerald-700">
@@ -977,7 +977,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               </div>
 
               {/* 3. Faltante (Por Cobrar en Calle / Recuperar Caja) */}
-              <div className="mac-tile rounded-2xl p-3.5">
+              <div className="mac-tile min-w-0 rounded-2xl p-3 sm:p-3.5">
                 <div className="flex items-start justify-between gap-2">
                   <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-800">
                     {hasCalle ? 'Faltante por Cobrar' : faltanteCaja > 0 ? 'Faltante de Caja' : 'Faltante'}
@@ -993,7 +993,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   </span>
                 </div>
                 <span
-                  className={`mt-1 block text-lg font-extrabold tracking-tight sm:text-xl ${
+                  className={`mt-1 block truncate text-base font-extrabold tracking-tight tabular-nums sm:text-xl ${
                     hasCalle || faltanteCaja > 0 ? 'text-amber-900' : 'text-emerald-700'
                   }`}
                 >
@@ -1011,7 +1011,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               </div>
 
               {/* 4. Total Vendido Real */}
-              <div className="mac-tile rounded-2xl p-3.5">
+              <div className="mac-tile min-w-0 rounded-2xl p-3 sm:p-3.5">
                 <div className="flex items-start justify-between gap-2">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-brand-700">
                     Total Vendido Real
@@ -1020,7 +1020,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     <ShoppingBag className="h-3.5 w-3.5" />
                   </span>
                 </div>
-                <span className="mt-1 block text-base font-extrabold text-slate-900 sm:text-lg">
+                <span className="mt-1 block truncate text-base font-extrabold tabular-nums text-slate-900 sm:text-xl">
                   {formatBs(boxSummary.totalComprometidoVentas)}
                 </span>
                 <span className="block text-[10px] text-slate-500">
@@ -1029,7 +1029,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               </div>
 
               {/* 5. Costo de Caja */}
-              <div className="mac-tile rounded-2xl p-3.5">
+              <div className="mac-tile min-w-0 rounded-2xl p-3 sm:p-3.5">
                 <div className="flex items-start justify-between gap-2">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
                     Costo de Caja
@@ -1038,7 +1038,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     <PiggyBank className="h-3.5 w-3.5" />
                   </span>
                 </div>
-                <span className="mt-1 block text-base font-extrabold text-slate-800 sm:text-lg">
+                <span className="mt-1 block truncate text-base font-extrabold tabular-nums text-slate-800 sm:text-xl">
                   {formatBs(boxSummary.costoBaseCaja)}
                 </span>
                 <span className="block text-[10px] text-slate-500">
@@ -1047,7 +1047,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               </div>
 
               {/* 6. Utilidad Proyectada (P. Final) */}
-              <div className="mac-tile rounded-2xl p-3.5">
+              <div className="mac-tile min-w-0 rounded-2xl p-3 sm:p-3.5">
                 <div className="flex items-start justify-between gap-2">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-violet-700">
                     Util. Proyectada (P. Final)
@@ -1057,7 +1057,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   </span>
                 </div>
                 <span
-                  className={`mt-1 block text-base font-extrabold sm:text-lg ${
+                  className={`mt-1 block truncate text-base font-extrabold tabular-nums sm:text-xl ${
                     boxSummary.utilidadNetaProyectada >= 0 ? 'text-violet-900' : 'text-rose-600'
                   }`}
                 >
@@ -1248,7 +1248,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     </div>
 
                     {/* Price Strip — Click directly on Rápida, Face or P. Final to edit inline */}
-                    <div className="mt-3 grid grid-cols-4 gap-1 rounded-xl bg-slate-50 p-2 text-center text-[11px]">
+                    <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl bg-slate-50/90 p-2 text-center text-[11px] sm:grid-cols-4 sm:gap-1">
                       {(
                         [
                           {
@@ -1278,7 +1278,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                           inlinePriceEdit?.productId === p.id &&
                           inlinePriceEdit?.field === cell.field;
                         return (
-                          <div key={cell.field} className="flex flex-col items-center justify-center">
+                          <div
+                            key={cell.field}
+                            className="flex min-w-0 flex-col items-center justify-center rounded-lg bg-white/85 px-2 py-1.5 ring-1 ring-slate-200/60 sm:rounded-none sm:bg-transparent sm:p-0 sm:ring-0"
+                          >
                             <span className={`block text-[9px] uppercase ${cell.labelCls}`}>
                               {cell.label}
                             </span>
@@ -1304,20 +1307,20 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                                   }
                                 }}
                                 onFocus={(e) => e.target.select()}
-                                className="mt-0.5 w-full max-w-[74px] rounded-md border border-brand-400 bg-white px-1 py-0.5 text-center text-xs font-extrabold text-brand-900 focus:outline-none"
+                                className="mt-0.5 w-full max-w-[74px] rounded-md border border-brand-400 bg-white px-1 py-0.5 text-center text-xs font-extrabold tabular-nums text-brand-900 focus:outline-none"
                               />
                             ) : (
                               <button
                                 type="button"
                                 onClick={() => startInlinePrice(p, cell.field)}
                                 title={`Clic para editar ${cell.label} directamente aquí`}
-                                className={`group mt-0.5 inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 transition hover:bg-brand-100/70 ${cell.valueCls}`}
+                                className={`group mt-0.5 inline-flex max-w-full items-center gap-0.5 whitespace-nowrap rounded-md px-1 py-0.5 tabular-nums transition hover:bg-brand-100/70 ${cell.valueCls}`}
                               >
-                                <span className="underline decoration-slate-300 decoration-dashed underline-offset-2 group-hover:decoration-brand-500">
+                                <span className="truncate underline decoration-slate-300 decoration-dashed underline-offset-2 group-hover:decoration-brand-500">
                                   {formatBsCompact(cell.value)}
                                 </span>
                                 {cell.field === 'precioFinal' && (
-                                  <Edit3 className="h-2.5 w-2.5 text-brand-400 group-hover:text-brand-700" />
+                                  <Edit3 className="h-2.5 w-2.5 shrink-0 text-brand-400 group-hover:text-brand-700" />
                                 )}
                               </button>
                             )}
@@ -1325,7 +1328,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         );
                       })}
                       <div
-                        className="flex flex-col items-center justify-center"
+                        className="flex min-w-0 flex-col items-center justify-center rounded-lg bg-white/85 px-2 py-1.5 ring-1 ring-slate-200/60 sm:rounded-none sm:bg-transparent sm:p-0 sm:ring-0"
                         title={
                           p.precioVendidoReal > 0
                             ? `Ganancia real = Vendido (${formatBs(p.precioVendidoReal)}) − Costo prorrateado (${formatBs(metrics.costoProrrateado)})`
@@ -1334,13 +1337,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       >
                         <span className="block text-[9px] uppercase text-slate-400">Ganancia</span>
                         <span
-                          className={`mt-0.5 font-extrabold ${
+                          className={`mt-0.5 max-w-full truncate font-extrabold tabular-nums ${
                             metrics.gananciaNetaItem >= 0 ? 'text-emerald-700' : 'text-rose-600'
                           }`}
                         >
                           {formatBsCompact(metrics.gananciaNetaItem)}
                         </span>
-                        <span className="text-[9px] font-medium text-slate-400">
+                        <span className="max-w-full truncate text-[9px] font-medium tabular-nums text-slate-400">
                           Costo {formatBsCompact(metrics.costoProrrateado)}
                         </span>
                       </div>

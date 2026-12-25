@@ -1170,7 +1170,7 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                             onClick={() => toggleProduct(p.id)}
                             className="flex w-full items-center justify-between gap-2 text-left"
                           >
-                            <div className="flex min-w-0 items-center gap-2.5">
+                            <div className="flex min-w-0 flex-1 items-center gap-2.5">
                               <div
                                 className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
                                   checked
@@ -1205,7 +1205,7 @@ export const CreateSaleModal: React.FC<CreateSaleModalProps> = ({
                                 </p>
                               </div>
                             </div>
-                            <span className="shrink-0 text-xs font-bold text-slate-800">
+                            <span className="shrink-0 whitespace-nowrap text-xs font-bold tabular-nums text-slate-800">
                               {formatBsCompact(
                                 p.precioVendidoReal > 0 && p.cantidad > 0
                                   ? (p.precioVendidoReal / p.cantidad) * chosenQty

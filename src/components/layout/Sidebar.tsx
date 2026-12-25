@@ -42,7 +42,7 @@ const NAV_ITEMS: Array<{
   {
     id: 'boxes',
     label: 'Cajas',
-    subtitle: 'CAJA-01 / 02-11 / 03-12',
+    subtitle: 'CAJA-01 a 04-09',
     icon: BarChart3,
     iconBg: 'from-amber-400 to-orange-500',
   },

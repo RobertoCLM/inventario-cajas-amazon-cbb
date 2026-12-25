@@ -641,6 +641,132 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             }
           }
 
+          // One-time non-destructive photographic sync for CAJA-02-11 (73), CAJA-03-12 (63), and CAJA-04-09 (42)
+          // Preserves CAJA-01, all Ventas_y_Abonos, Clientes, and any existing buyer/status/sale links in Caja 2.
+          const CAJAS_234_SYNC_FLAG = 'amazon_cbb_cajas234_photos_synced_v1';
+          if (window.localStorage.getItem(CAJAS_234_SYNC_FLAG) !== '1') {
+            try {
+              const targetSamples = WORKSPACE_SAMPLE_FILES.slice(1); // caja02, caja03, caja04
+              const targetCodes = new Set(targetSamples.map((s) => s.boxCode.toUpperCase()));
+
+              // Remove old misaligned photos for boxes 2, 3, and 4 before re-extracting 1-to-1 aligned photos
+              const currentPhotos = await photoStorage.getAllPhotos();
+              for (const [key, rec] of currentPhotos.entries()) {
+                if (targetCodes.has(rec.boxCode.toUpperCase())) {
+                  await photoStorage.deletePhoto(key);
+                }
+              }
+
+              let workingBoxes = [...nextState.boxes];
+              let workingProducts = [...nextState.products];
+              const importedSummaries: string[] = [];
+
+              for (const sample of targetSamples) {
+                const res = await fetch(sample.url);
+                if (!res.ok || !active) continue;
+                const buffer = await res.arrayBuffer();
+                const imported = await importExcelWorkbook(buffer, sample.fileName, {
+                  photoStorage,
+                  overrideBoxCode: sample.boxCode,
+                  overrideCostoBs: sample.costoBs,
+                  maxImageDimensionPx: 720,
+                  imageQuality: 0.78,
+                });
+
+                const seedBox = INITIAL_BOXES.find(
+                  (b) => b.codigo.toUpperCase() === sample.boxCode.toUpperCase()
+                );
+                const existingBox = workingBoxes.find(
+                  (b) =>
+                    b.codigo.toUpperCase() === sample.boxCode.toUpperCase() ||
+                    b.id === imported.box.id
+                );
+                const targetBoxId = existingBox?.id ?? seedBox?.id ?? imported.box.id;
+
+                const updatedBox: Box = {
+                  ...(existingBox ?? seedBox ?? imported.box),
+                  ...imported.box,
+                  id: targetBoxId,
+                  nombre: seedBox?.nombre ?? imported.box.nombre,
+                  fechaCompra: seedBox?.fechaCompra ?? imported.box.fechaCompra,
+                  costoPagadoBs: sample.costoBs,
+                  estadoLote: 'Activa',
+                };
+
+                workingBoxes = existingBox
+                  ? workingBoxes.map((b) => (b.id === targetBoxId ? updatedBox : b))
+                  : [...workingBoxes, updatedBox];
+
+                const prevByCode = new Map(
+                  workingProducts
+                    .filter((p) => p.boxId === targetBoxId)
+                    .map((p) => [p.codigo.toUpperCase(), p])
+                );
+
+                const refreshedBoxProducts = imported.products.map((p) => {
+                  const prevProd = prevByCode.get(p.codigo.toUpperCase());
+                  if (!prevProd) {
+                    return {
+                      ...p,
+                      boxId: targetBoxId,
+                      updatedAt: new Date().toISOString(),
+                    };
+                  }
+                  const hasLiveSaleState =
+                    Boolean(prevProd.ventaId) ||
+                    prevProd.estado !== 'Disponible' ||
+                    prevProd.precioVendidoReal > 0 ||
+                    Boolean(prevProd.compradorNombre);
+                  return {
+                    ...p,
+                    id: prevProd.id,
+                    boxId: targetBoxId,
+                    ventaId: prevProd.ventaId ?? null,
+                    estado: hasLiveSaleState ? prevProd.estado : p.estado,
+                    precioVendidoReal: hasLiveSaleState
+                      ? prevProd.precioVendidoReal
+                      : p.precioVendidoReal,
+                    compradorNombre: prevProd.compradorNombre,
+                    compradorTelefono: prevProd.compradorTelefono,
+                    montoPagadoParcial: prevProd.montoPagadoParcial,
+                    fechaPagoParcial: prevProd.fechaPagoParcial,
+                    montoSena: prevProd.montoSena,
+                    fechaSena: prevProd.fechaSena,
+                    publicado: prevProd.publicado,
+                    fechaPublicacion: prevProd.fechaPublicacion,
+                    updatedAt: new Date().toISOString(),
+                  };
+                });
+
+                const otherProducts = workingProducts.filter((p) => p.boxId !== targetBoxId);
+                workingProducts = [...otherProducts, ...refreshedBoxProducts];
+                importedSummaries.push(`${sample.boxCode}: ${refreshedBoxProducts.length}`);
+              }
+
+              const reSynced = syncProductsAndSales(workingProducts, nextState.sales);
+              nextState = {
+                ...nextState,
+                updatedAt: new Date().toISOString(),
+                boxes: workingBoxes,
+                products: reSynced.products,
+                sales: reSynced.sales,
+              };
+
+              const refreshedPhotos = await photoStorage.getAllPhotos();
+              if (active) setPhotos(refreshedPhotos);
+              if (importedSummaries.length === targetSamples.length) {
+                window.localStorage.setItem(CAJAS_234_SYNC_FLAG, '1');
+              }
+              pushToast({
+                type: 'success',
+                title: 'Cajas 02, 03 y 04 actualizadas con fotos exactas',
+                detail: `${importedSummaries.join(' • ')} (sin tocar Caja 01 ni tus ventas).`,
+              });
+            } catch (syncErr) {
+              console.warn('No se pudieron refrescar Cajas 2, 3 y 4 automáticamente:', syncErr);
+            }
+          }
+
           setState(nextState);
           hydratedRef.current = true;
           if (invite) {
@@ -670,6 +796,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           } else {
             await loadWorkspaceSamples(false);
             window.localStorage.setItem('amazon_cbb_caja01_synced_v2', '1');
+            window.localStorage.setItem('amazon_cbb_cajas234_photos_synced_v1', '1');
           }
           if (active) setIsBooting(false);
         }

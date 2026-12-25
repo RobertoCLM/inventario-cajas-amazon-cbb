@@ -6,5 +6,6 @@ Thumbs.db
 
 # Carpetas locales de trabajo (no se suben a GitHub)
 fotos/
+FOTOS CAJAS/
 /*.xlsx
 !public/samples/*.xlsx
