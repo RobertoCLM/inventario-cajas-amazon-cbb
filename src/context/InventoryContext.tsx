@@ -2366,9 +2366,11 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const nowIso = new Date().toISOString();
       setState((prev) => {
         const prod = prev.products.find((p) => p.id === productId);
-        if (!prod?.ventaId) return prev;
-        const saleId = prod.ventaId;
-        const targetSale = prev.sales.find((s) => s.id === saleId);
+        const targetSale =
+          (prod?.ventaId ? prev.sales.find((s) => s.id === prod.ventaId) : undefined) ??
+          prev.sales.find((s) => s.items.some((i) => i.productId === productId));
+        if (!prod?.ventaId && !targetSale) return prev;
+        const saleId = targetSale?.id ?? prod!.ventaId!;
 
         const releasedProducts = prev.products.map((p) =>
           p.id === productId
@@ -2397,16 +2399,18 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             const nextTotal = round2(
               Math.max(0, targetSale.totalVenta - (removedItem?.precioAcordado ?? 0))
             );
-            nextSales = prev.sales.map((s) =>
-              s.id === saleId
-                ? recalculateSale({
-                    ...s,
-                    items: remainingItems,
-                    totalVenta: nextTotal,
-                    updatedAt: nowIso,
-                  })
-                : s
-            );
+            nextSales = prev.sales.map((s) => {
+              if (s.id !== saleId) return s;
+              const updated = recalculateSale({
+                ...s,
+                items: remainingItems,
+                totalVenta: nextTotal,
+                updatedAt: nowIso,
+              });
+              return updated.estadoPago === 'Pagado 100%'
+                ? { ...updated, fechaProximoPago: undefined }
+                : updated;
+            });
           }
         }
 
@@ -2427,8 +2431,8 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       });
       pushToast({
         type: 'info',
-        title: 'Producto desvinculado de la venta anterior',
-        detail: 'Ahora puedes asignarlo a otro cliente o editarlo libremente.',
+        title: 'Producto quitado de la venta',
+        detail: 'Volvió al estado "Disponible" y se actualizó el saldo.',
       });
     },
     [pushToast]

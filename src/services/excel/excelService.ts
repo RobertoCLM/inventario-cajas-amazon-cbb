@@ -717,7 +717,13 @@ export function buildInventoryExcelBlob(params: {
   const targetBoxes =
     selectedBoxId === 'ALL' ? boxes : boxes.filter((b) => b.id === selectedBoxId);
   const targetBoxIds = new Set(targetBoxes.map((b) => b.id));
-  const targetProducts = products.filter((p) => targetBoxIds.has(p.boxId));
+  const targetProducts = products
+    .filter((p) => targetBoxIds.has(p.boxId))
+    .sort(
+      (a, b) =>
+        a.nombre.trim().localeCompare(b.nombre.trim(), 'es', { sensitivity: 'base', numeric: true }) ||
+        a.codigo.localeCompare(b.codigo, 'es', { numeric: true })
+    );
 
   const boxMap = new Map<string, Box>(boxes.map((b) => [b.id, b]));
   const salesMap = new Map<string, Sale>(sales.map((s) => [s.id, s]));

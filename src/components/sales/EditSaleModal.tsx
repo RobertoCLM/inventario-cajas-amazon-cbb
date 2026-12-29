@@ -277,6 +277,44 @@ export const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose }) =
                   </span>
                 </div>
 
+                {selectedProducts.length > 0 && (
+                  <div className="mb-3 flex flex-wrap gap-1.5 rounded-xl border border-brand-100 bg-brand-50/40 p-2">
+                    {[...selectedProducts]
+                      .sort(
+                        (a, b) =>
+                          a.nombre
+                            .trim()
+                            .localeCompare(b.nombre.trim(), 'es', {
+                              sensitivity: 'base',
+                              numeric: true,
+                            }) || a.codigo.localeCompare(b.codigo, 'es', { numeric: true })
+                      )
+                      .map((p) => (
+                        <span
+                          key={p.id}
+                          className="inline-flex max-w-full items-center gap-1 rounded-lg bg-white px-2 py-1 text-[11px] font-semibold text-slate-800 shadow-sm ring-1 ring-slate-200/80"
+                        >
+                          <span className="shrink-0 font-mono text-[10px] font-bold text-slate-900">
+                            {p.codigo}
+                          </span>
+                          <span className="max-w-[140px] truncate text-slate-600">{p.nombre}</span>
+                          <span className="shrink-0 font-bold text-emerald-700">
+                            {formatBsCompact(getItemSoldPrice(p))}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => toggleProduct(p.id)}
+                            title={`Quitar ${p.codigo} de la venta`}
+                            aria-label={`Quitar ${p.codigo} de la venta`}
+                            className="ml-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-md bg-rose-50 text-rose-600 transition hover:bg-rose-100 hover:text-rose-700"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                  </div>
+                )}
+
                 <div className="mb-3 grid grid-cols-12 gap-1.5">
                   <select
                     aria-label="Filtrar ítems por caja en edición"

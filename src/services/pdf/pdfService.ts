@@ -95,7 +95,13 @@ export async function generateInventoryPdfBlob(params: {
     unitsByBox.set(p.boxId, (unitsByBox.get(p.boxId) ?? 0) + Math.max(0, p.cantidad));
   }
 
-  let targetProducts = products.filter((p) => targetBoxIds.has(p.boxId));
+  let targetProducts = products
+    .filter((p) => targetBoxIds.has(p.boxId))
+    .sort(
+      (a, b) =>
+        a.nombre.trim().localeCompare(b.nombre.trim(), 'es', { sensitivity: 'base', numeric: true }) ||
+        a.codigo.localeCompare(b.codigo, 'es', { numeric: true })
+    );
   if (reportType === 'catalogo') {
     targetProducts = targetProducts.filter((p) => p.estado === 'Disponible');
   }

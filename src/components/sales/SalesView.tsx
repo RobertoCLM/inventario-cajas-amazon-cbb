@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowUpDown,
   Boxes,
   Calendar,
   Check,
@@ -106,6 +107,21 @@ function getClientAvatarStyle(name: string): { initials: string; cls: string } {
 
 const SALES_VIEW_MEM_KEY = 'amazon_cbb_sales_view_v1';
 
+type SalesSortMode =
+  | 'cliente_az'
+  | 'fecha_desc'
+  | 'fecha_asc'
+  | 'compra_desc'
+  | 'compra_asc';
+
+const VALID_SALES_SORTS: readonly SalesSortMode[] = [
+  'cliente_az',
+  'fecha_desc',
+  'fecha_asc',
+  'compra_desc',
+  'compra_asc',
+];
+
 export const SalesView: React.FC<SalesViewProps> = ({
   onOpenNewSale,
   onOpenHandwrittenSales,
@@ -118,6 +134,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
     updatePaymentInSale,
     deletePaymentFromSale,
     deleteSale,
+    unlinkProductFromSale,
     updateSaleTotal,
     updateSaleItemPrice,
     updateSaleLoteName,
@@ -183,6 +200,15 @@ export const SalesView: React.FC<SalesViewProps> = ({
   const getItemBoxId = (it: Sale['items'][number]) =>
     productBoxById.get(it.productId) ?? it.boxId;
 
+  const handleQuickRemoveItem = (sale: Sale, it: Sale['items'][number]) => {
+    const isLastItem = sale.items.length === 1 && sale.tipoVenta !== 'lote_libre';
+    const message = isLastItem
+      ? `¿Quitar "${it.nombre}" (${it.codigo}) de ${sale.id}?\n\nComo es el único ítem, la venta ${sale.id} se eliminará y el producto volverá a "Disponible".`
+      : `¿Quitar "${it.nombre}" (${it.codigo}) de ${sale.id}?\n\nSe descontarán ${formatBsCompact(it.precioAcordado)} del total y el producto volverá a "Disponible".`;
+    if (!window.confirm(message)) return;
+    unlinkProductFromSale(it.productId);
+  };
+
   // Shared, readable list of items inside a sale: code badge + final price on the first line,
   // full product name wrapped (up to 2 lines) underneath so prices NEVER overlap the text.
   // When filtered by a specific box, ONLY shows items belonging to that box!
@@ -223,47 +249,58 @@ export const SalesView: React.FC<SalesViewProps> = ({
                       </span>
                     )}
                   </div>
-                  {isEditingChipPrice ? (
-                    <input
-                      type="number"
-                      min={0}
-                      step="any"
-                      autoFocus
-                      value={editingItemPrice.draft}
-                      onChange={(e) =>
-                        setEditingItemPrice((curr) =>
-                          curr ? { ...curr, draft: e.target.value } : null
-                        )
-                      }
-                      onBlur={() => commitItemPriceEdit(sale.id, it.productId, it.precioAcordado)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          commitItemPriceEdit(sale.id, it.productId, it.precioAcordado);
-                        } else if (e.key === 'Escape') {
-                          setEditingItemPrice(null);
+                  <div className="flex shrink-0 items-center gap-1">
+                    {isEditingChipPrice ? (
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        autoFocus
+                        value={editingItemPrice.draft}
+                        onChange={(e) =>
+                          setEditingItemPrice((curr) =>
+                            curr ? { ...curr, draft: e.target.value } : null
+                          )
                         }
-                      }}
-                      onFocus={(e) => e.target.select()}
-                      className="w-20 shrink-0 rounded-md border border-emerald-400 bg-white px-1.5 py-0.5 text-right text-xs font-extrabold text-emerald-800 focus:outline-none"
-                    />
-                  ) : (
+                        onBlur={() => commitItemPriceEdit(sale.id, it.productId, it.precioAcordado)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            commitItemPriceEdit(sale.id, it.productId, it.precioAcordado);
+                          } else if (e.key === 'Escape') {
+                            setEditingItemPrice(null);
+                          }
+                        }}
+                        onFocus={(e) => e.target.select()}
+                        className="w-20 shrink-0 rounded-md border border-emerald-400 bg-white px-1.5 py-0.5 text-right text-xs font-extrabold text-emerald-800 focus:outline-none"
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingItemPrice({
+                            saleId: sale.id,
+                            productId: it.productId,
+                            draft: String(it.precioAcordado),
+                          })
+                        }
+                        title="Toca para editar el monto final vendido de este producto"
+                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-emerald-50 px-2 py-0.5 text-xs font-extrabold tabular-nums text-emerald-800 ring-1 ring-emerald-200 transition hover:bg-emerald-100"
+                      >
+                        <span>{formatBsCompact(it.precioAcordado)}</span>
+                        <Edit3 className="h-3 w-3 text-emerald-600" />
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() =>
-                        setEditingItemPrice({
-                          saleId: sale.id,
-                          productId: it.productId,
-                          draft: String(it.precioAcordado),
-                        })
-                      }
-                      title="Toca para editar el monto final vendido de este producto"
-                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-emerald-50 px-2 py-0.5 text-xs font-extrabold tabular-nums text-emerald-800 ring-1 ring-emerald-200 transition hover:bg-emerald-100"
+                      onClick={() => handleQuickRemoveItem(sale, it)}
+                      title={`Quitar ${it.codigo} de ${sale.id}`}
+                      aria-label={`Quitar ${it.codigo} de ${sale.id}`}
+                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600 ring-1 ring-rose-200/80 transition hover:bg-rose-100 hover:text-rose-700"
                     >
-                      <span>{formatBsCompact(it.precioAcordado)}</span>
-                      <Edit3 className="h-3 w-3 text-emerald-600" />
+                      <X className="h-3.5 w-3.5" />
                     </button>
-                  )}
+                  </div>
                 </div>
                 <p
                   className="mt-1 line-clamp-2 break-words text-[12px] font-semibold leading-snug text-slate-800"
@@ -354,6 +391,19 @@ export const SalesView: React.FC<SalesViewProps> = ({
   });
   const [paymentFilter, setPaymentFilter] = useState<'ALL' | SalePaymentStatus>('ALL');
   const [clientFilter, setClientFilter] = useState<string | null>(null);
+  const [salesSort, setSalesSort] = useState<SalesSortMode>(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(SALES_VIEW_MEM_KEY) || '{}') as {
+        salesSort?: string;
+      };
+      if (saved.salesSort && (VALID_SALES_SORTS as readonly string[]).includes(saved.salesSort)) {
+        return saved.salesSort as SalesSortMode;
+      }
+    } catch {
+      // ignore
+    }
+    return 'cliente_az';
+  });
   const [expandedSaleId, setExpandedSaleId] = useState<string | null>(() => {
     try {
       const saved = JSON.parse(window.localStorage.getItem(SALES_VIEW_MEM_KEY) || '{}') as {
@@ -369,12 +419,12 @@ export const SalesView: React.FC<SalesViewProps> = ({
     try {
       window.localStorage.setItem(
         SALES_VIEW_MEM_KEY,
-        JSON.stringify({ subTab, expandedSaleId })
+        JSON.stringify({ subTab, expandedSaleId, salesSort })
       );
     } catch {
       // ignore
     }
-  }, [expandedSaleId, subTab]);
+  }, [expandedSaleId, salesSort, subTab]);
   const [paymentTargetSale, setPaymentTargetSale] = useState<Sale | null>(null);
   const [editingSale, setEditingSale] = useState<Sale | null>(null);
   const [receiptSale, setReceiptSale] = useState<Sale | null>(null);
@@ -455,7 +505,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
   }, [availableLotesForFilter, loteFilter]);
 
   const filteredSales = useMemo(() => {
-    return state.sales.filter((s) => {
+    const filtered = state.sales.filter((s) => {
       if (selectedBoxId !== 'ALL') {
         const matchesItemBox = s.items.some((i) => getItemBoxId(i) === selectedBoxId);
         const matchesLoteBox = s.items.length === 0 && s.boxId === selectedBoxId;
@@ -475,7 +525,64 @@ export const SalesView: React.FC<SalesViewProps> = ({
       }
       return true;
     });
-  }, [clientFilter, loteFilter, paymentFilter, productBoxById, selectedBoxId, state.sales]);
+
+    return filtered.sort((a, b) => {
+      switch (salesSort) {
+        case 'fecha_desc':
+          return b.fecha.localeCompare(a.fecha) || b.id.localeCompare(a.id, 'es', { numeric: true });
+        case 'fecha_asc':
+          return a.fecha.localeCompare(b.fecha) || a.id.localeCompare(b.id, 'es', { numeric: true });
+        case 'compra_desc':
+          return (
+            b.totalVenta - a.totalVenta ||
+            a.cliente.trim().localeCompare(b.cliente.trim(), 'es', { sensitivity: 'base' }) ||
+            a.id.localeCompare(b.id, 'es', { numeric: true })
+          );
+        case 'compra_asc':
+          return (
+            a.totalVenta - b.totalVenta ||
+            a.cliente.trim().localeCompare(b.cliente.trim(), 'es', { sensitivity: 'base' }) ||
+            a.id.localeCompare(b.id, 'es', { numeric: true })
+          );
+        case 'cliente_az':
+        default: {
+          const cliCmp = a.cliente
+            .trim()
+            .localeCompare(b.cliente.trim(), 'es', { sensitivity: 'base' });
+          if (cliCmp !== 0) return cliCmp;
+          const lotA = (a.loteNombre || '').trim();
+          const lotB = (b.loteNombre || '').trim();
+          if (lotA && !lotB) return -1;
+          if (!lotA && lotB) return 1;
+          const lotCmp = lotA.localeCompare(lotB, 'es', { sensitivity: 'base', numeric: true });
+          if (lotCmp !== 0) return lotCmp;
+          return a.fecha.localeCompare(b.fecha) || a.id.localeCompare(b.id, 'es', { numeric: true });
+        }
+      }
+    });
+  }, [clientFilter, loteFilter, paymentFilter, productBoxById, salesSort, selectedBoxId, state.sales]);
+
+  const clientSummaryInFiltered = useMemo(() => {
+    const map = new Map<
+      string,
+      { nombre: string; count: number; totalVenta: number; saldoPendiente: number }
+    >();
+    for (const s of filteredSales) {
+      const cleanName = s.cliente.trim() || 'Sin nombre';
+      const key = cleanName.toLowerCase();
+      const entry = map.get(key) ?? {
+        nombre: cleanName,
+        count: 0,
+        totalVenta: 0,
+        saldoPendiente: 0,
+      };
+      entry.count += 1;
+      entry.totalVenta = round2(entry.totalVenta + s.totalVenta);
+      entry.saldoPendiente = round2(entry.saldoPendiente + s.saldoPendiente);
+      map.set(key, entry);
+    }
+    return map;
+  }, [filteredSales]);
 
   const metrics = useMemo(() => {
     let totalVendido = 0;
@@ -597,13 +704,36 @@ export const SalesView: React.FC<SalesViewProps> = ({
       map.set(key, existing);
     }
 
-    return Array.from(map.values()).sort(
-      (a, b) =>
-        b.deudaActual - a.deudaActual ||
-        b.totalComprado - a.totalComprado ||
-        a.nombre.localeCompare(b.nombre)
-    );
-  }, [state.clients, state.sales]);
+    return Array.from(map.values()).sort((a, b) => {
+      switch (salesSort) {
+        case 'fecha_desc':
+          return (
+            (b.ultimaFecha || '').localeCompare(a.ultimaFecha || '') ||
+            a.nombre.localeCompare(b.nombre, 'es', { sensitivity: 'base' })
+          );
+        case 'fecha_asc':
+          return (
+            (a.ultimaFecha || '9999-99-99').localeCompare(b.ultimaFecha || '9999-99-99') ||
+            a.nombre.localeCompare(b.nombre, 'es', { sensitivity: 'base' })
+          );
+        case 'compra_desc':
+          return (
+            b.totalComprado - a.totalComprado ||
+            b.deudaActual - a.deudaActual ||
+            a.nombre.localeCompare(b.nombre, 'es', { sensitivity: 'base' })
+          );
+        case 'compra_asc':
+          return (
+            a.totalComprado - b.totalComprado ||
+            a.deudaActual - b.deudaActual ||
+            a.nombre.localeCompare(b.nombre, 'es', { sensitivity: 'base' })
+          );
+        case 'cliente_az':
+        default:
+          return a.nombre.localeCompare(b.nombre, 'es', { sensitivity: 'base' });
+      }
+    });
+  }, [salesSort, state.clients, state.sales]);
 
   // Cash Reconciliation (Arqueo de Caja by Collector x Payment Method)
   const arqueo = useMemo(() => {
@@ -797,20 +927,37 @@ export const SalesView: React.FC<SalesViewProps> = ({
                 Registra todos los clientes que quieras sin sobrescribir a los existentes; aparecerán disponibles al crear ventas o editar productos.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setEditingClientId(null);
-                setClientDraftName('');
-                setClientDraftPhone('');
-                setClientDraftNotes('');
-                setNewClientFormOpen((v) => !v);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-brand-700"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {newClientFormOpen && !editingClientId ? 'Cerrar formulario' : 'Nuevo Cliente'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative inline-flex items-center">
+                <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-slate-500" />
+                <select
+                  aria-label="Ordenar clientes"
+                  value={salesSort}
+                  onChange={(e) => setSalesSort(e.target.value as SalesSortMode)}
+                  className="h-9 rounded-xl border border-slate-200 bg-white pl-8 pr-3 text-xs font-bold text-slate-800 shadow-sm"
+                >
+                  <option value="cliente_az">Orden: Clientes A–Z (agrupado)</option>
+                  <option value="fecha_desc">Fecha: más reciente</option>
+                  <option value="fecha_asc">Fecha: más antigua</option>
+                  <option value="compra_desc">Compra: mayor a menor</option>
+                  <option value="compra_asc">Compra: menor a mayor</option>
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingClientId(null);
+                  setClientDraftName('');
+                  setClientDraftPhone('');
+                  setClientDraftNotes('');
+                  setNewClientFormOpen((v) => !v);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-brand-700"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {newClientFormOpen && !editingClientId ? 'Cerrar formulario' : 'Nuevo Cliente'}
+              </button>
+            </div>
           </div>
 
           {newClientFormOpen && (
@@ -1332,6 +1479,23 @@ export const SalesView: React.FC<SalesViewProps> = ({
             )}
           </select>
 
+          {/* Sort order selector */}
+          <div className="relative inline-flex items-center">
+            <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-slate-500" />
+            <select
+              aria-label="Ordenar operaciones"
+              value={salesSort}
+              onChange={(e) => setSalesSort(e.target.value as SalesSortMode)}
+              className="h-9 rounded-xl border border-slate-200 bg-white pl-8 pr-3 text-xs font-bold text-slate-800 shadow-sm"
+            >
+              <option value="cliente_az">Orden: Clientes A–Z (agrupado)</option>
+              <option value="fecha_desc">Fecha: más reciente</option>
+              <option value="fecha_asc">Fecha: más antigua</option>
+              <option value="compra_desc">Compra: mayor a menor</option>
+              <option value="compra_asc">Compra: menor a mayor</option>
+            </select>
+          </div>
+
           {clientFilter && (
             <button
               type="button"
@@ -1443,7 +1607,15 @@ export const SalesView: React.FC<SalesViewProps> = ({
           <>
             {/* Mobile-first Independent Cards View (clear separation between clients!) */}
             <div className="space-y-3.5 md:hidden">
-              {filteredSales.map((sale) => {
+              {filteredSales.map((sale, idx) => {
+                const currClientKey = (sale.cliente.trim() || 'Sin nombre').toLowerCase();
+                const prevClientKey =
+                  idx > 0 ? (filteredSales[idx - 1].cliente.trim() || 'Sin nombre').toLowerCase() : '';
+                const showClientGroupHeader =
+                  salesSort === 'cliente_az' && !clientFilter && currClientKey !== prevClientKey;
+                const groupSummary = showClientGroupHeader
+                  ? clientSummaryInFiltered.get(currClientKey)
+                  : undefined;
                 const isExpanded = expandedSaleId === sale.id;
                 const isLoteLibre = sale.tipoVenta === 'lote_libre' || sale.items.length === 0;
                 const loteBox = sale.boxId ? boxMap.get(sale.boxId) : undefined;
@@ -1470,8 +1642,42 @@ export const SalesView: React.FC<SalesViewProps> = ({
                 const avatar = getClientAvatarStyle(sale.cliente);
 
                 return (
+                  <React.Fragment key={sale.id}>
+                    {showClientGroupHeader && groupSummary && (
+                      <div
+                        className={`flex items-center justify-between gap-2 rounded-xl border border-slate-300/80 bg-slate-100/90 px-3 py-2 text-xs shadow-sm ${
+                          idx > 0 ? 'mt-5' : ''
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[10px] font-extrabold ring-1 ${avatar.cls}`}
+                          >
+                            {avatar.initials}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-extrabold text-slate-900">
+                              {groupSummary.nombre}
+                            </p>
+                            <p className="text-[10px] font-semibold text-slate-500">
+                              {groupSummary.count}{' '}
+                              {groupSummary.count === 1 ? 'compra' : 'compras'}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-right tabular-nums">
+                          <p className="text-xs font-extrabold text-slate-900">
+                            {formatBsCompact(groupSummary.totalVenta)}
+                          </p>
+                          {groupSummary.saldoPendiente > 0 && (
+                            <p className="text-[10px] font-bold text-amber-800">
+                              Saldo {formatBsCompact(groupSummary.saldoPendiente)}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   <div
-                    key={sale.id}
                     className={`overflow-hidden rounded-2xl border shadow-sm transition ${
                       isSelectedForMerge
                         ? 'border-amber-400 bg-amber-50/40 ring-1 ring-amber-300'
@@ -1913,6 +2119,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                     )}
                     </div>
                   </div>
+                  </React.Fragment>
                 );
               })}
             </div>
@@ -1940,8 +2147,15 @@ export const SalesView: React.FC<SalesViewProps> = ({
                   let clientGroupIdx = 0;
                   let prevClientKey = '';
                   return filteredSales.map((sale, rowIdx) => {
-                  const currClientKey = sale.cliente.trim().toLowerCase();
+                  const currClientKey = (sale.cliente.trim() || 'Sin nombre').toLowerCase();
                   const isNewClientBoundary = rowIdx > 0 && currClientKey !== prevClientKey;
+                  const showClientGroupHeader =
+                    salesSort === 'cliente_az' &&
+                    !clientFilter &&
+                    (rowIdx === 0 || currClientKey !== prevClientKey);
+                  const groupSummary = showClientGroupHeader
+                    ? clientSummaryInFiltered.get(currClientKey)
+                    : undefined;
                   if (isNewClientBoundary) clientGroupIdx++;
                   prevClientKey = currClientKey;
                   const rowAltBg = clientGroupIdx % 2 === 1;
@@ -1975,9 +2189,46 @@ export const SalesView: React.FC<SalesViewProps> = ({
 
                   return (
                     <React.Fragment key={sale.id}>
+                      {showClientGroupHeader && groupSummary && (
+                        <tr className="border-t-2 border-slate-300 bg-slate-100/85">
+                          <td colSpan={9} className="px-3 py-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[9px] font-extrabold ring-1 ${avatar.cls}`}
+                                >
+                                  {avatar.initials}
+                                </span>
+                                <span className="font-extrabold text-slate-900">
+                                  {groupSummary.nombre}
+                                </span>
+                                <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-slate-600 ring-1 ring-slate-200">
+                                  {groupSummary.count}{' '}
+                                  {groupSummary.count === 1 ? 'compra' : 'compras'}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-3 tabular-nums">
+                                <span className="text-[11px] font-semibold text-slate-600">
+                                  Total:{' '}
+                                  <strong className="text-slate-900">
+                                    {formatBsCompact(groupSummary.totalVenta)}
+                                  </strong>
+                                </span>
+                                {groupSummary.saldoPendiente > 0 && (
+                                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900 ring-1 ring-amber-200">
+                                    Saldo: {formatBsCompact(groupSummary.saldoPendiente)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
                       <tr
                         className={`transition hover:bg-sky-50/45 ${
-                          isNewClientBoundary ? 'border-t-2 border-slate-300' : ''
+                          isNewClientBoundary && !showClientGroupHeader
+                            ? 'border-t-2 border-slate-300'
+                            : ''
                         } ${
                           isSelectedForMerge
                             ? 'bg-amber-50/70'
