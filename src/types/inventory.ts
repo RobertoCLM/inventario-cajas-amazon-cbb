@@ -174,6 +174,7 @@ export interface AppState {
   cloudConfig: CloudSyncConfig;
   deletedIds?: DeletedRegistry;
   seededSamplesLoaded: boolean;
+  cajas2PlusResetV1Done?: boolean;
 }
 
 export interface ProductComputedMetrics {

@@ -175,82 +175,109 @@ export const SalesView: React.FC<SalesViewProps> = ({
     }
   };
 
+  const boxMap = useMemo(() => new Map(state.boxes.map((b) => [b.id, b])), [state.boxes]);
+  const productBoxById = useMemo(
+    () => new Map(state.products.map((p) => [p.id, p.boxId])),
+    [state.products]
+  );
+  const getItemBoxId = (it: Sale['items'][number]) =>
+    productBoxById.get(it.productId) ?? it.boxId;
+
   // Shared, readable list of items inside a sale: code badge + final price on the first line,
   // full product name wrapped (up to 2 lines) underneath so prices NEVER overlap the text.
-  const renderSaleItems = (sale: Sale) => (
-    <ul className="flex w-full min-w-0 flex-col gap-1.5">
-      {sale.items.map((it) => {
-        const isEditingChipPrice =
-          editingItemPrice?.saleId === sale.id && editingItemPrice?.productId === it.productId;
-        return (
-          <li
-            key={it.productId}
-            className="min-w-0 rounded-xl bg-white/85 px-2.5 py-2 ring-1 ring-slate-200/80"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span className="shrink-0 rounded-md bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-wide text-white">
-                  {it.codigo}
-                </span>
-                {it.cantidad > 1 && (
-                  <span className="shrink-0 rounded bg-sky-100 px-1 py-0.5 text-[10px] font-bold text-sky-800">
-                    x{it.cantidad}
-                  </span>
-                )}
-              </div>
-              {isEditingChipPrice ? (
-                <input
-                  type="number"
-                  min={0}
-                  step="any"
-                  autoFocus
-                  value={editingItemPrice.draft}
-                  onChange={(e) =>
-                    setEditingItemPrice((curr) =>
-                      curr ? { ...curr, draft: e.target.value } : null
-                    )
-                  }
-                  onBlur={() => commitItemPriceEdit(sale.id, it.productId, it.precioAcordado)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      commitItemPriceEdit(sale.id, it.productId, it.precioAcordado);
-                    } else if (e.key === 'Escape') {
-                      setEditingItemPrice(null);
-                    }
-                  }}
-                  onFocus={(e) => e.target.select()}
-                  className="w-20 shrink-0 rounded-md border border-emerald-400 bg-white px-1.5 py-0.5 text-right text-xs font-extrabold text-emerald-800 focus:outline-none"
-                />
-              ) : (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setEditingItemPrice({
-                      saleId: sale.id,
-                      productId: it.productId,
-                      draft: String(it.precioAcordado),
-                    })
-                  }
-                  title="Toca para editar el monto final vendido de este producto"
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-emerald-50 px-2 py-0.5 text-xs font-extrabold tabular-nums text-emerald-800 ring-1 ring-emerald-200 transition hover:bg-emerald-100"
+  // When filtered by a specific box, ONLY shows items belonging to that box!
+  const renderSaleItems = (sale: Sale) => {
+    const visibleItems =
+      selectedBoxId === 'ALL'
+        ? sale.items
+        : sale.items.filter((it) => getItemBoxId(it) === selectedBoxId);
+    const isMixedFiltered =
+      selectedBoxId !== 'ALL' && visibleItems.length < sale.items.length;
+
+    return (
+      <div className="w-full min-w-0">
+        {isMixedFiltered && (
+          <div className="mb-1.5 inline-flex flex-wrap items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-amber-200/80">
+            Solo {visibleItems.length} ítem(s) de{' '}
+            {boxMap.get(selectedBoxId)?.codigo ?? 'esta caja'} (combo mixto de{' '}
+            {sale.items.length} en total)
+          </div>
+        )}
+        <ul className="flex w-full min-w-0 flex-col gap-1.5">
+          {visibleItems.map((it) => {
+            const isEditingChipPrice =
+              editingItemPrice?.saleId === sale.id && editingItemPrice?.productId === it.productId;
+            return (
+              <li
+                key={it.productId}
+                className="min-w-0 rounded-xl bg-white/85 px-2.5 py-2 ring-1 ring-slate-200/80"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="shrink-0 rounded-md bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-wide text-white">
+                      {it.codigo}
+                    </span>
+                    {it.cantidad > 1 && (
+                      <span className="shrink-0 rounded bg-sky-100 px-1 py-0.5 text-[10px] font-bold text-sky-800">
+                        x{it.cantidad}
+                      </span>
+                    )}
+                  </div>
+                  {isEditingChipPrice ? (
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      autoFocus
+                      value={editingItemPrice.draft}
+                      onChange={(e) =>
+                        setEditingItemPrice((curr) =>
+                          curr ? { ...curr, draft: e.target.value } : null
+                        )
+                      }
+                      onBlur={() => commitItemPriceEdit(sale.id, it.productId, it.precioAcordado)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          commitItemPriceEdit(sale.id, it.productId, it.precioAcordado);
+                        } else if (e.key === 'Escape') {
+                          setEditingItemPrice(null);
+                        }
+                      }}
+                      onFocus={(e) => e.target.select()}
+                      className="w-20 shrink-0 rounded-md border border-emerald-400 bg-white px-1.5 py-0.5 text-right text-xs font-extrabold text-emerald-800 focus:outline-none"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingItemPrice({
+                          saleId: sale.id,
+                          productId: it.productId,
+                          draft: String(it.precioAcordado),
+                        })
+                      }
+                      title="Toca para editar el monto final vendido de este producto"
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-emerald-50 px-2 py-0.5 text-xs font-extrabold tabular-nums text-emerald-800 ring-1 ring-emerald-200 transition hover:bg-emerald-100"
+                    >
+                      <span>{formatBsCompact(it.precioAcordado)}</span>
+                      <Edit3 className="h-3 w-3 text-emerald-600" />
+                    </button>
+                  )}
+                </div>
+                <p
+                  className="mt-1 line-clamp-2 break-words text-[12px] font-semibold leading-snug text-slate-800"
+                  title={it.nombre}
                 >
-                  <span>{formatBsCompact(it.precioAcordado)}</span>
-                  <Edit3 className="h-3 w-3 text-emerald-600" />
-                </button>
-              )}
-            </div>
-            <p
-              className="mt-1 line-clamp-2 break-words text-[12px] font-semibold leading-snug text-slate-800"
-              title={it.nombre}
-            >
-              {it.nombre}
-            </p>
-          </li>
-        );
-      })}
-    </ul>
-  );
+                  {it.nombre}
+                </p>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    );
+  };
 
   const toggleSelectSale = (saleId: string) => {
     setSelectedSaleIds((prev) =>
@@ -389,8 +416,6 @@ export const SalesView: React.FC<SalesViewProps> = ({
     setEditingPaymentKey(null);
   };
 
-  const boxMap = useMemo(() => new Map(state.boxes.map((b) => [b.id, b])), [state.boxes]);
-
   // Distinct clients & Lotes (Lote 1, Lote 2...) available for quick filtering in Ventas
   const saleClientsList = useMemo(() => {
     const map = new Map<string, string>();
@@ -432,7 +457,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
   const filteredSales = useMemo(() => {
     return state.sales.filter((s) => {
       if (selectedBoxId !== 'ALL') {
-        const matchesItemBox = s.items.some((i) => i.boxId === selectedBoxId);
+        const matchesItemBox = s.items.some((i) => getItemBoxId(i) === selectedBoxId);
         const matchesLoteBox = s.items.length === 0 && s.boxId === selectedBoxId;
         if (!matchesItemBox && !matchesLoteBox) return false;
       }
@@ -450,19 +475,56 @@ export const SalesView: React.FC<SalesViewProps> = ({
       }
       return true;
     });
-  }, [clientFilter, loteFilter, paymentFilter, selectedBoxId, state.sales]);
+  }, [clientFilter, loteFilter, paymentFilter, productBoxById, selectedBoxId, state.sales]);
 
   const metrics = useMemo(() => {
-    const totalVendido = round2(filteredSales.reduce((acc, s) => acc + s.totalVenta, 0));
-    const totalPagado = round2(filteredSales.reduce((acc, s) => acc + s.totalPagado, 0));
-    const saldoPendiente = round2(filteredSales.reduce((acc, s) => acc + s.saldoPendiente, 0));
+    let totalVendido = 0;
+    let totalPagado = 0;
+    let saldoPendiente = 0;
+
+    for (const s of filteredSales) {
+      if (selectedBoxId === 'ALL' || s.items.length === 0) {
+        totalVendido += s.totalVenta;
+        totalPagado += s.totalPagado;
+        saldoPendiente += s.saldoPendiente;
+        continue;
+      }
+      const boxItems = s.items.filter((i) => getItemBoxId(i) === selectedBoxId);
+      if (boxItems.length === s.items.length) {
+        totalVendido += s.totalVenta;
+        totalPagado += s.totalPagado;
+        saldoPendiente += s.saldoPendiente;
+      } else {
+        const allItemsSum = round2(
+          s.items.reduce((acc, i) => acc + Math.max(0, i.precioAcordado), 0)
+        );
+        const boxItemsSum = round2(
+          boxItems.reduce((acc, i) => acc + Math.max(0, i.precioAcordado), 0)
+        );
+        const boxShare =
+          allItemsSum > 0 ? round2((boxItemsSum / allItemsSum) * s.totalVenta) : 0;
+        const paidRatio =
+          s.totalVenta > 0 ? Math.min(1, s.totalPagado / s.totalVenta) : 0;
+        const boxPaid = round2(boxShare * paidRatio);
+        const boxSaldo = round2(Math.max(0, boxShare - boxPaid));
+        totalVendido += boxShare;
+        totalPagado += boxPaid;
+        saldoPendiente += boxSaldo;
+      }
+    }
+
     const uniqueDebtors = new Set(
       filteredSales
         .filter((s) => s.saldoPendiente > 0)
         .map((s) => s.cliente.trim().toLowerCase() || s.id)
     ).size;
-    return { totalVendido, totalPagado, saldoPendiente, uniqueDebtors };
-  }, [filteredSales]);
+    return {
+      totalVendido: round2(totalVendido),
+      totalPagado: round2(totalPagado),
+      saldoPendiente: round2(saldoPendiente),
+      uniqueDebtors,
+    };
+  }, [filteredSales, productBoxById, selectedBoxId]);
 
   // Mini-CRM Clients Aggregation (combines persistent directory + sales + direct product buyers)
   const clientProfiles = useMemo(() => {
@@ -2002,11 +2064,19 @@ export const SalesView: React.FC<SalesViewProps> = ({
                             </div>
                           ) : (
                             <>
-                              {sale.items.length > 1 && (
-                                <span className="mb-1.5 inline-flex items-center gap-1 rounded-md bg-brand-50 px-2 py-0.5 text-[10px] font-bold uppercase text-brand-700 ring-1 ring-brand-200/70">
-                                  <Boxes className="h-3 w-3" /> Combo • {sale.items.length} ítems
-                                </span>
-                              )}
+                              {(() => {
+                                const visibleCount =
+                                  selectedBoxId === 'ALL'
+                                    ? sale.items.length
+                                    : sale.items.filter(
+                                        (it) => getItemBoxId(it) === selectedBoxId
+                                      ).length;
+                                return visibleCount > 1 ? (
+                                  <span className="mb-1.5 inline-flex items-center gap-1 rounded-md bg-brand-50 px-2 py-0.5 text-[10px] font-bold uppercase text-brand-700 ring-1 ring-brand-200/70">
+                                    <Boxes className="h-3 w-3" /> Combo • {visibleCount} ítems
+                                  </span>
+                                ) : null;
+                              })()}
                               {renderSaleItems(sale)}
                             </>
                           )}

@@ -212,6 +212,7 @@ export function mergeAppStates(
     sales: synced.sales,
     clients: Array.from(clientMap.values()),
     deletedIds: deleted,
+    cajas2PlusResetV1Done: Boolean(local.cajas2PlusResetV1Done || remote.cajas2PlusResetV1Done),
     cloudConfig: {
       ...local.cloudConfig,
       spreadsheetId: local.cloudConfig.spreadsheetId || remote.cloudConfig?.spreadsheetId || '',

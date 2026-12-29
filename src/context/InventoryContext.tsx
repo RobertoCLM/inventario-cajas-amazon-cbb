@@ -399,6 +399,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const hydratedRef = useRef(false);
   const suppressAutoSaveRef = useRef(false);
+  const forceOverwriteDriveOnceRef = useRef(false);
   const lastSavedSignatureRef = useRef('');
   const lastRemoteModifiedRef = useRef<string>('');
   const stateRef = useRef<AppState>(state);
@@ -839,6 +840,8 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             await loadWorkspaceSamples(false);
             window.localStorage.setItem('amazon_cbb_caja01_synced_v2', '1');
             window.localStorage.setItem('amazon_cbb_cajas234_photos_synced_v2', '1');
+            window.localStorage.setItem('amazon_cbb_cajas2plus_disponible_v1', '1');
+            setState((prev) => ({ ...prev, cajas2PlusResetV1Done: true }));
           }
           if (active) setIsBooting(false);
         }
@@ -853,6 +856,150 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       active = false;
     };
   }, [loadWorkspaceSamples]);
+
+  // One-time safe post-Drive-sync reset: set all products from Box 2 onward (CAJA-02-11, CAJA-03-12, CAJA-04-09...)
+  // back to "Disponible" while keeping 100% of all products and 100% of CAJA-01 sales/clients/prices untouched.
+  const cajas2PlusResetRanRef = useRef(false);
+  useEffect(() => {
+    if (isBooting || !hydratedRef.current || !initialDriveSyncReady) return;
+    if (cajas2PlusResetRanRef.current) return;
+
+    const RESET_LS_KEY = 'amazon_cbb_cajas2plus_disponible_v1';
+    if (
+      stateRef.current.cajas2PlusResetV1Done ||
+      window.localStorage.getItem(RESET_LS_KEY) === '1'
+    ) {
+      cajas2PlusResetRanRef.current = true;
+      window.localStorage.setItem(RESET_LS_KEY, '1');
+      if (!stateRef.current.cajas2PlusResetV1Done) {
+        setState((prev) => ({ ...prev, cajas2PlusResetV1Done: true }));
+      }
+      return;
+    }
+
+    cajas2PlusResetRanRef.current = true;
+    const nowIso = new Date().toISOString();
+    let updatedProductsCount = 0;
+    let removedSalesCount = 0;
+    let adjustedSalesCount = 0;
+
+    setState((prev) => {
+      if (prev.cajas2PlusResetV1Done) return prev;
+      const caja01BoxIds = new Set(
+        prev.boxes
+          .filter(
+            (b) => b.codigo.toUpperCase() === 'CAJA-01' || b.id === 'box-caja-01'
+          )
+          .map((b) => b.id)
+      );
+      if (caja01BoxIds.size === 0) {
+        window.localStorage.setItem(RESET_LS_KEY, '1');
+        return { ...prev, cajas2PlusResetV1Done: true };
+      }
+
+      const box2PlusProductIds = new Set(
+        prev.products.filter((p) => !caja01BoxIds.has(p.boxId)).map((p) => p.id)
+      );
+
+      const cleanedProducts = prev.products.map((p) => {
+        if (caja01BoxIds.has(p.boxId)) return p;
+        const needsReset =
+          p.estado !== 'Disponible' ||
+          p.precioVendidoReal > 0 ||
+          Boolean(p.ventaId) ||
+          (p.montoSena ?? 0) > 0 ||
+          (p.montoPagadoParcial ?? 0) > 0 ||
+          Boolean(p.compradorNombre) ||
+          Boolean(p.compradorTelefono);
+        if (!needsReset) return p;
+        updatedProductsCount++;
+        return {
+          ...p,
+          estado: 'Disponible' as const,
+          precioVendidoReal: 0,
+          ventaId: null,
+          montoSena: 0,
+          montoPagadoParcial: 0,
+          fechaSena: undefined,
+          fechaPagoParcial: undefined,
+          compradorNombre: undefined,
+          compradorTelefono: undefined,
+          updatedAt: nowIso,
+        };
+      });
+
+      const removedSaleIds: string[] = [];
+      const cleanedSales: Sale[] = [];
+      for (const s of prev.sales) {
+        if (s.tipoVenta === 'lote_libre' || s.items.length === 0) {
+          if (s.boxId && !caja01BoxIds.has(s.boxId)) {
+            removedSaleIds.push(s.id);
+            removedSalesCount++;
+            continue;
+          }
+          cleanedSales.push(s);
+          continue;
+        }
+        const keptItems = s.items.filter(
+          (it) => !box2PlusProductIds.has(it.productId) && caja01BoxIds.has(it.boxId)
+        );
+        const removedItems = s.items.filter(
+          (it) => box2PlusProductIds.has(it.productId) || !caja01BoxIds.has(it.boxId)
+        );
+        if (removedItems.length === 0) {
+          cleanedSales.push(s);
+          continue;
+        }
+        if (keptItems.length === 0) {
+          removedSaleIds.push(s.id);
+          removedSalesCount++;
+          continue;
+        }
+        // Mixed combo: detach ONLY Box 2+ items while keeping all CAJA-01 item prices & abonos untouched
+        const removedSum = round2(
+          removedItems.reduce((acc, it) => acc + Math.max(0, it.precioAcordado), 0)
+        );
+        adjustedSalesCount++;
+        cleanedSales.push(
+          recalculateSale({
+            ...s,
+            boxId: keptItems[0].boxId,
+            items: keptItems,
+            totalVenta: round2(Math.max(0, s.totalVenta - removedSum)),
+            updatedAt: nowIso,
+          })
+        );
+      }
+
+      const synced = syncProductsAndSales(cleanedProducts, cleanedSales);
+      window.localStorage.setItem(RESET_LS_KEY, '1');
+
+      if (updatedProductsCount > 0 || removedSalesCount > 0 || adjustedSalesCount > 0) {
+        queueMicrotask(() => {
+          pushToast({
+            type: 'success',
+            title: 'Cajas 02 en adelante marcadas como Disponible',
+            detail: `${updatedProductsCount} producto(s) liberados • Caja 01, clientes y ventas intactos.`,
+          });
+        });
+      }
+
+      return {
+        ...prev,
+        updatedAt: nowIso,
+        cajas2PlusResetV1Done: true,
+        products: synced.products,
+        sales: synced.sales,
+        deletedIds: {
+          boxes: prev.deletedIds?.boxes ?? [],
+          products: prev.deletedIds?.products ?? [],
+          sales: Array.from(new Set([...(prev.deletedIds?.sales ?? []), ...removedSaleIds])),
+          payments: prev.deletedIds?.payments ?? [],
+          clients: prev.deletedIds?.clients ?? [],
+        },
+      };
+    });
+  }, [initialDriveSyncReady, isBooting, pushToast]);
 
   // Persist tabular state to localStorage IMMEDIATELY whenever state changes after hydration
   useEffect(() => {
@@ -926,55 +1073,60 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           },
         };
 
-        // Smart 2-user protection: ALWAYS inspect remote Drive before writing (never skip when lastRemoteModifiedRef is empty)
-        const remote = await loadAppStateFromDrive(
-          googleSession.accessToken,
-          googleSession.respaldosFolderId!
-        );
-        if (remote) {
-          const parsedRemote = JSON.parse(remote.jsonText) as AppState;
-          const remoteChangedOrUnknown =
-            !lastRemoteModifiedRef.current ||
-            !remote.modifiedTime ||
-            remote.modifiedTime !== lastRemoteModifiedRef.current;
-
-          if (remoteChangedOrUnknown) {
-            const { merged, hadRemoteChanges } = mergeAppStates(stateToSave, parsedRemote);
-            stateToSave = {
-              ...merged,
-              updatedAt: nowIso,
-              updatedBy: googleSession.user.email,
-            };
-            if (hadRemoteChanges) {
-              suppressAutoSaveRef.current = true;
-              setState(stateToSave);
-              pushToast({
-                type: 'info',
-                title: 'Cambios combinados automáticamente con Drive',
-                detail: parsedRemote.updatedBy
-                  ? `Se integraron cambios recientes de ${parsedRemote.updatedBy} sin sobrescribir.`
-                  : 'Se integraron cambios recientes del otro dispositivo.',
-              });
-            }
-          }
-
-          // Anti-wipe circuit breaker: never allow auto-save to wipe all remote sales unless explicitly deleted
-          const localDeletedSales = new Set(stateToSave.deletedIds?.sales ?? []);
-          const survivingRemoteSales = (parsedRemote.sales ?? []).filter(
-            (s) => !localDeletedSales.has(s.id)
+        // Authoritative one-shot overwrite after explicit local JSON restore (prevents stale remote deletedIds from re-deleting restored sales)
+        if (forceOverwriteDriveOnceRef.current) {
+          forceOverwriteDriveOnceRef.current = false;
+        } else {
+          // Smart 2-user protection: ALWAYS inspect remote Drive before writing (never skip when lastRemoteModifiedRef is empty)
+          const remote = await loadAppStateFromDrive(
+            googleSession.accessToken,
+            googleSession.respaldosFolderId!
           );
-          if (survivingRemoteSales.length > 0 && stateToSave.sales.length === 0) {
-            const recovered = mergeAppStates(stateToSave, parsedRemote).merged;
-            suppressAutoSaveRef.current = true;
-            setState(recovered);
-            if (remote.modifiedTime) lastRemoteModifiedRef.current = remote.modifiedTime;
-            setDriveAutoSyncStatus('synced');
-            pushToast({
-              type: 'warning',
-              title: 'Protección anti-borrado activada',
-              detail: `Se evitó sobrescribir ${survivingRemoteSales.length} venta(s) de Drive y se restauraron localmente.`,
-            });
-            return;
+          if (remote) {
+            const parsedRemote = JSON.parse(remote.jsonText) as AppState;
+            const remoteChangedOrUnknown =
+              !lastRemoteModifiedRef.current ||
+              !remote.modifiedTime ||
+              remote.modifiedTime !== lastRemoteModifiedRef.current;
+
+            if (remoteChangedOrUnknown) {
+              const { merged, hadRemoteChanges } = mergeAppStates(stateToSave, parsedRemote);
+              stateToSave = {
+                ...merged,
+                updatedAt: nowIso,
+                updatedBy: googleSession.user.email,
+              };
+              if (hadRemoteChanges) {
+                suppressAutoSaveRef.current = true;
+                setState(stateToSave);
+                pushToast({
+                  type: 'info',
+                  title: 'Cambios combinados automáticamente con Drive',
+                  detail: parsedRemote.updatedBy
+                    ? `Se integraron cambios recientes de ${parsedRemote.updatedBy} sin sobrescribir.`
+                    : 'Se integraron cambios recientes del otro dispositivo.',
+                });
+              }
+            }
+
+            // Anti-wipe circuit breaker: never allow auto-save to wipe all remote sales unless explicitly deleted
+            const localDeletedSales = new Set(stateToSave.deletedIds?.sales ?? []);
+            const survivingRemoteSales = (parsedRemote.sales ?? []).filter(
+              (s) => !localDeletedSales.has(s.id)
+            );
+            if (survivingRemoteSales.length > 0 && stateToSave.sales.length === 0) {
+              const recovered = mergeAppStates(stateToSave, parsedRemote).merged;
+              suppressAutoSaveRef.current = true;
+              setState(recovered);
+              if (remote.modifiedTime) lastRemoteModifiedRef.current = remote.modifiedTime;
+              setDriveAutoSyncStatus('synced');
+              pushToast({
+                type: 'warning',
+                title: 'Protección anti-borrado activada',
+                detail: `Se evitó sobrescribir ${survivingRemoteSales.length} venta(s) de Drive y se restauraron localmente.`,
+              });
+              return;
+            }
           }
         }
 
@@ -4009,14 +4161,18 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         updatedAt: nowIso,
         updatedBy: session.user.email,
       };
-      const remote = await loadAppStateFromDrive(session.accessToken, session.respaldosFolderId);
-      if (remote) {
-        const parsedRemote = JSON.parse(remote.jsonText) as AppState;
-        const { merged, hadRemoteChanges } = mergeAppStates(stateToSave, parsedRemote);
-        stateToSave = { ...merged, updatedAt: nowIso, updatedBy: session.user.email };
-        if (hadRemoteChanges) {
-          suppressAutoSaveRef.current = true;
-          setState(stateToSave);
+      if (forceOverwriteDriveOnceRef.current) {
+        forceOverwriteDriveOnceRef.current = false;
+      } else {
+        const remote = await loadAppStateFromDrive(session.accessToken, session.respaldosFolderId);
+        if (remote) {
+          const parsedRemote = JSON.parse(remote.jsonText) as AppState;
+          const { merged, hadRemoteChanges } = mergeAppStates(stateToSave, parsedRemote);
+          stateToSave = { ...merged, updatedAt: nowIso, updatedBy: session.user.email };
+          if (hadRemoteChanges) {
+            suppressAutoSaveRef.current = true;
+            setState(stateToSave);
+          }
         }
       }
       const uploaded = await saveAppStateToDrive(
@@ -4717,6 +4873,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           clients: (parsed.deletedIds?.clients ?? []).filter((id) => !activeClientIds.has(id)),
         };
 
+        forceOverwriteDriveOnceRef.current = true;
         setState((prev) => ({
           ...EMPTY_APP_STATE,
           ...parsed,
